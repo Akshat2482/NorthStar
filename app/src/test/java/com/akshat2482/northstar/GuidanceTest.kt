@@ -35,6 +35,16 @@ class GuidanceTest {
         assertTrue(guidance.update(away, 5.0))
     }
 
+    @Test fun snapsTheVehicleToTheRoad() {
+        val guidance = Guidance(route)
+        guidance.update(LngLat(0.0005, 0.0003), 5.0) // about 33 m to the side, as from indoors
+        assertTrue(guidance.onRoute)
+        assertEquals(0.0, guidance.pose.point.lat, 1e-6)
+        assertEquals(90.0, guidance.pose.heading, 0.1)
+        guidance.update(LngLat(0.0005, 0.002), 5.0)
+        assertFalse(guidance.onRoute)
+    }
+
     @Test fun cameraTurnsLikeThePage() {
         val camera = TurnCamera()
         assertEquals(0.0, camera.follow(1.5, 0.42), 0.001)

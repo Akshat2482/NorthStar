@@ -11,6 +11,10 @@ class Guidance(val route: Route) {
         private set
     private var offRouteFixes = 0
 
+    /** True when the last GPS fix was close enough to be drawn on the route's road. */
+    var onRoute = false
+        private set
+
     init {
         // Where each maneuver sits along the line, searched forward so loops stay in order.
         var from = 0
@@ -39,6 +43,9 @@ class Guidance(val route: Route) {
     val remainingSeconds: Double get() = route.duration * fractionLeft
     val arrived: Boolean get() = metrics.total > 0 && metrics.total - progress < 30
 
+    /** Where the vehicle is along the road, and which way the road points there. */
+    val pose: Pose get() = metrics.poseAt(progress)
+
     fun advanceTo(distance: Double) {
         progress = maxOf(progress, distance.coerceAtMost(metrics.total))
         while (stepIndex < route.steps.size - 1 && stepAlong[stepIndex] - progress < 15) stepIndex++
@@ -47,7 +54,8 @@ class Guidance(val route: Route) {
     /** Feeds a GPS fix. Returns true when two fixes in a row are off the route. */
     fun update(location: LngLat, accuracy: Double): Boolean {
         val match = metrics.match(location) ?: return false
-        if (match.distance > maxOf(45.0, accuracy * 1.5)) {
+        onRoute = match.distance <= maxOf(45.0, accuracy * 1.5)
+        if (!onRoute) {
             offRouteFixes++
             return offRouteFixes >= 2
         }

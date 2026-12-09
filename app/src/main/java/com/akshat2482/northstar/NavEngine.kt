@@ -60,11 +60,12 @@ object NavEngine {
     val vehicle: LngLat?
         get() = when (mode) {
             Mode.SIMULATING -> guidance?.let { it.metrics.poseAt(it.progress).point }
-            Mode.NAVIGATING -> location
+            Mode.NAVIGATING -> guidance?.takeIf { it.onRoute }?.pose?.point ?: location
             Mode.IDLE -> null
         }
 
     private var requestId = 0
+    private var accuracy = 0.0
     private var clients = 0
     private var listening = false
     private var announced = -1
@@ -117,6 +118,7 @@ object NavEngine {
                     selected = 0
                     guidance = Guidance(it[0])
                     announced = -1
+                    if (mode == Mode.NAVIGATING) snapToRoad()
                     routeVersion++
                 }.onFailure {
                     val text = it.message ?: "Unable to calculate this route."
@@ -130,6 +132,14 @@ object NavEngine {
                 changed()
             }
         }
+    }
+
+    /** Puts a new route's arrow on the road straight away, without waiting for the next fix. */
+    private fun snapToRoad() {
+        val current = guidance ?: return
+        val point = location ?: return
+        current.update(point, accuracy)
+        if (current.onRoute) heading = current.pose.heading
     }
 
     fun select(index: Int) {
@@ -153,7 +163,8 @@ object NavEngine {
         announced = -1
         mode = Mode.NAVIGATING
         routeVersion++
-        heading = guidance!!.metrics.poseAt(0.0).heading
+        heading = guidance!!.pose.heading
+        snapToRoad()
         startLocation()
         runCatching { ContextCompat.startForegroundService(app, Intent(app, DriveService::class.java)) }
         announce()
@@ -277,6 +288,7 @@ object NavEngine {
         val point = LngLat(fix.longitude, fix.latitude)
         val previous = location
         location = point
+        accuracy = fix.accuracy.toDouble()
         if (mode != Mode.SIMULATING) {
             if (fix.hasBearing() && fix.hasSpeed() && fix.speed > 1f) {
                 heading = smoothBearing(heading, fix.bearing.toDouble(), 0.4)
@@ -291,6 +303,8 @@ object NavEngine {
                 calculate(rerouting = true)
                 return
             }
+            // On the road, point along the road: GPS bearings wander when slow or indoors.
+            if (current.onRoute) heading = current.pose.heading
             if (current.arrived) {
                 stop()
                 message("You have arrived.")

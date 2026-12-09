@@ -53,10 +53,14 @@ class MapScene(
     val map: MapboxMap,
     private val style: Style,
     private val drivePitch: Double = 55.0,
+    private val driveZoom: Double = 18.0,
 ) {
     /** Screen area covered by panels or car chrome: left, top, right, bottom in pixels. */
     var padding = intArrayOf(0, 0, 0, 0)
     var following = true
+
+    /** Set on the car screen: its height in pixels, used to keep the arrow in view. */
+    var screenHeight = 0
 
     private var drawnVersion = -1
     private var drawnProgress = -1.0
@@ -79,12 +83,14 @@ class MapScene(
         style.addImage("ns-destination", Markers.destination(density))
         style.addImage("ns-location", Markers.location(density))
         style.addImage("ns-vehicle", Markers.vehicle(density))
+        style.addImage("ns-signal", Markers.signal(density))
         sources.values.forEach { style.addSource(it) }
         addTerrain()
         addBuildings()
         line("ns-alternatives", "ns-alternatives", "#89919a", 3.0, 0.55)
         line("ns-route-casing", "ns-route", "#4c0d12", 10.0, 0.9)
         line("ns-route-active", "ns-route", "#e82127", 5.0, 0.98)
+        addTrafficLights()
         symbol("ns-origin")
         symbol("ns-location")
         symbol("ns-destination", IconAnchor.BOTTOM)
@@ -118,6 +124,17 @@ class MapScene(
             fillExtrusionBase(Expression.fromRaw("""["to-number", ["get", "min_height"], 0]"""))
             fillExtrusionOpacity(0.9)
             fillExtrusionVerticalGradient(true)
+        })
+    }
+
+    private fun addTrafficLights() {
+        style.addLayer(symbolLayer("ns-signals", "ns-streets") {
+            sourceLayer("road")
+            filter(Expression.fromRaw("""["==", ["get", "class"], "traffic_signals"]"""))
+            minZoom(14.5)
+            iconImage("ns-signal")
+            iconAllowOverlap(true)
+            iconIgnorePlacement(true)
         })
     }
 
@@ -203,11 +220,11 @@ class MapScene(
             // Let the opening swoop into 3D finish before following frame by frame.
             if (following && (entering || now >= settleUntil)) {
                 val camera = CameraOptions.Builder()
-                    .center(offsetPoint(vehicle, bearing, 65.0).toPoint())
-                    .zoom(if (entering) 18.0 else 18.0.coerceAtLeast(map.cameraState.zoom))
+                    .center((if (screenHeight > 0) vehicle else offsetPoint(vehicle, bearing, 65.0)).toPoint())
+                    .zoom(if (entering) driveZoom else driveZoom.coerceAtLeast(map.cameraState.zoom))
                     .bearing(bearing)
                     .pitch(drivePitch)
-                    .padding(insets())
+                    .padding(driveInsets())
                     .build()
                 // Preview jumps every frame; live GPS eases between fixes.
                 if (entering) {
@@ -232,11 +249,20 @@ class MapScene(
         padding[1] + extra, padding[0] + extra, padding[3] + extra, padding[2] + extra,
     )
 
+    /** On the car, shifts the camera's centre to about 70% down the uncovered map. */
+    private fun driveInsets(): EdgeInsets {
+        if (screenHeight <= 0) return insets()
+        val visible = (screenHeight - padding[1] - padding[3]).coerceAtLeast(0)
+        return EdgeInsets(
+            padding[1] + visible * 0.4, padding[0].toDouble(), padding[3].toDouble(), padding[2].toDouble(),
+        )
+    }
+
     private fun ease(camera: CameraOptions, millis: Long) =
         map.easeTo(camera, mapAnimationOptions { duration(millis) })
 
     private fun currentCamera(): CameraOptions = map.cameraState.let {
-        CameraOptions.Builder().center(it.center).zoom(it.zoom).bearing(it.bearing).pitch(it.pitch).build()
+        CameraOptions.Builder().center(it.center).zoom(it.zoom).bearing(it.bearing).pitch(it.pitch).padding(it.padding).build()
     }
 
     private fun move(target: LngLat, zoom: Double, bearing: Double, tilt: Double, millis: Long) {

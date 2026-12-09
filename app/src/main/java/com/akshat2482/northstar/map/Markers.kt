@@ -48,6 +48,15 @@ object Markers {
         drawCircle(17f, 13f, 4f, fill(Color.WHITE))
     }
 
+    /** A traffic light: marks where one is, not which colour it is showing. */
+    fun signal(density: Float) = bitmap(14f, 30f, density) {
+        drawRoundRect(1f, 1f, 13f, 29f, 5f, 5f, fill(c("#15181c")))
+        drawRoundRect(1f, 1f, 13f, 29f, 5f, 5f, stroke(c("#8d939a"), 1f))
+        drawCircle(7f, 7f, 3.2f, fill(c("#ff5a5f")))
+        drawCircle(7f, 15f, 3.2f, fill(c("#ffc857")))
+        drawCircle(7f, 23f, 3.2f, fill(c("#5fd68a")))
+    }
+
     private fun path(data: String): Path = PathParser.createPathFromPathData(data)
 
     /** The page's arrow: bevelled sides, tipped back in perspective, with a shadow and red glow. */
