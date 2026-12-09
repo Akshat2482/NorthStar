@@ -9,8 +9,8 @@ import androidx.car.app.CarContext
 import androidx.car.app.SurfaceCallback
 import androidx.car.app.SurfaceContainer
 import androidx.lifecycle.DefaultLifecycleObserver
-import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.setViewTreeLifecycleOwner
 import com.akshat2482.northstar.BuildConfig
 import com.akshat2482.northstar.NavEngine
 import com.akshat2482.northstar.map.MapScene
@@ -23,7 +23,10 @@ import com.mapbox.maps.MapView
 import kotlin.math.ln
 
 /** Renders a MapView onto the car's surface through a virtual display. */
-class CarMap(private val context: CarContext, lifecycle: Lifecycle) : SurfaceCallback, NavEngine.Listener {
+class CarMap(
+    private val context: CarContext,
+    private val owner: LifecycleOwner,
+) : SurfaceCallback, NavEngine.Listener {
     private var virtualDisplay: VirtualDisplay? = null
     private var presentation: Presentation? = null
     private var mapView: MapView? = null
@@ -34,7 +37,7 @@ class CarMap(private val context: CarContext, lifecycle: Lifecycle) : SurfaceCal
     private var visible = Rect()
 
     init {
-        lifecycle.addObserver(object : DefaultLifecycleObserver {
+        owner.lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onCreate(owner: LifecycleOwner) {
                 context.getCarService(AppManager::class.java).setSurfaceCallback(this@CarMap)
                 NavEngine.addListener(this@CarMap)
@@ -61,6 +64,7 @@ class CarMap(private val context: CarContext, lifecycle: Lifecycle) : SurfaceCal
         val screen = Presentation(context, display.display)
         MapboxOptions.accessToken = BuildConfig.MAPBOX_TOKEN
         val view = MapView(screen.context, MapInitOptions(screen.context, textureView = true, styleUri = null))
+        view.setViewTreeLifecycleOwner(owner) // a Presentation has none of its own
         screen.setContentView(view)
         screen.show()
         view.onStart()

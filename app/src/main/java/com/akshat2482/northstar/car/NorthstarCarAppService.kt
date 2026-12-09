@@ -29,7 +29,7 @@ class NorthstarSession : Session() {
 
     override fun onCreateScreen(intent: Intent): Screen {
         NavEngine.init(carContext)
-        carMap = CarMap(carContext, lifecycle)
+        carMap = CarMap(carContext, this)
         lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) = NavEngine.attach()
             override fun onStop(owner: LifecycleOwner) = NavEngine.detach()

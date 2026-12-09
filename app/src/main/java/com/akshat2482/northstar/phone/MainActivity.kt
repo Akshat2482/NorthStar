@@ -1,7 +1,8 @@
 package com.akshat2482.northstar.phone
 
 import android.Manifest
-import android.app.Activity
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -40,7 +41,8 @@ import com.mapbox.maps.plugin.scalebar.scalebar
 import java.text.DateFormat
 import java.util.Date
 
-class MainActivity : Activity(), NavEngine.Listener {
+// ComponentActivity, not Activity: the Mapbox MapView crashes without a lifecycle owner.
+class MainActivity : ComponentActivity(), NavEngine.Listener {
     private lateinit var mapView: MapView
     private var scene: MapScene? = null
 
@@ -83,6 +85,7 @@ class MainActivity : Activity(), NavEngine.Listener {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         build()
         setUpMap()
+        onBackPressedDispatcher.addCallback(this, backHandler)
         requestPermissions()
         handleIntent(intent)
     }
@@ -699,10 +702,6 @@ class MainActivity : Activity(), NavEngine.Listener {
         if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 1)
     }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        NavEngine.startLocation()
-    }
-
     /** Opens geo: links shared from other apps. */
     private fun handleIntent(intent: Intent?) {
         val data = intent?.data ?: return
@@ -716,12 +715,13 @@ class MainActivity : Activity(), NavEngine.Listener {
         handleIntent(intent)
     }
 
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
-        when {
-            resultsScroll.visibility == View.VISIBLE -> hideSearch()
-            fullscreen -> toggleFullscreen()
-            else -> @Suppress("DEPRECATION") super.onBackPressed()
+    private val backHandler = object : OnBackPressedCallback(true) {
+        override fun handleOnBackPressed() {
+            when {
+                resultsScroll.visibility == View.VISIBLE -> hideSearch()
+                fullscreen -> toggleFullscreen()
+                else -> finish()
+            }
         }
     }
 
@@ -732,6 +732,11 @@ class MainActivity : Activity(), NavEngine.Listener {
         NavEngine.attach()
         shownKey = ""
         onDriveChanged()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        NavEngine.startLocation() // also runs after the permission dialog closes
     }
 
     override fun onStop() {
