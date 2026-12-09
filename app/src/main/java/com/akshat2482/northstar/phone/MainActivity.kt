@@ -9,6 +9,9 @@ import android.os.Build
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.ViewConfiguration
+import kotlin.math.hypot
 import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
@@ -67,6 +70,7 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
     private lateinit var voiceIcon: IconView
     private lateinit var tiltButton: FrameLayout
     private lateinit var toast: TextView
+    private lateinit var recenterButton: TextView
 
     private val wide: Boolean get() = resources.configuration.screenWidthDp >= 760
     private var collapsed = false
@@ -97,7 +101,10 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
         // Mapbox requires its logo and attribution to stay visible, clear of the panel.
         val corner = if (wide) Gravity.BOTTOM or Gravity.END else Gravity.TOP or Gravity.START
         mapView.logo.updateSettings { position = corner }
-        mapView.attribution.updateSettings { position = corner; marginLeft = dp(92).toFloat() }
+        mapView.attribution.updateSettings {
+            position = corner
+            if (wide) marginRight = dp(92).toFloat() else marginLeft = dp(92).toFloat()
+        }
 
         map.setCamera(CameraOptions.Builder().center(NavEngine.mapCenter.toPoint()).zoom(13.2).build())
         map.subscribeMapLoadingError {
@@ -113,6 +120,7 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
             NavEngine.mapCenter = map.cameraState.center.toLngLat()
             tiltButton.background = clickable(if (map.cameraState.pitch > 15) Palette.RED else 0, 0, 3)
         }
+        watchTouches()
         mapView.gestures.addOnMapClickListener { point ->
             hideSearch()
             if (!NavEngine.driving) {
@@ -128,6 +136,31 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
                 }
             }
             true
+        }
+    }
+
+    private fun watchTouches() {
+        val slop = ViewConfiguration.get(this).scaledTouchSlop
+        var downX = 0f
+        var downY = 0f
+        var lastDown = 0L
+        mapView.setOnTouchListener { _, event ->
+            var took = false
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    took = event.eventTime - lastDown < ViewConfiguration.getDoubleTapTimeout()
+                    lastDown = event.eventTime
+                    downX = event.x
+                    downY = event.y
+                }
+                MotionEvent.ACTION_POINTER_DOWN -> took = true
+                MotionEvent.ACTION_MOVE -> took = hypot(event.x - downX, event.y - downY) > slop
+            }
+            if (took && NavEngine.driving) {
+                scene?.release()
+                recenterButton.visibility = View.VISIBLE
+            }
+            false // the map still handles the gesture
         }
     }
 
@@ -177,6 +210,16 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
             setOnClickListener { setCollapsed(false) }
         }
         shell.addView(planButton, frame(-2, 44, Gravity.END or Gravity.BOTTOM, right = 13, bottom = 18))
+
+        recenterButton = label("◎  RECENTER", 12f, mono = true, spacing = 0.08f).apply {
+            gravity = Gravity.CENTER
+            background = clickable(Palette.RED, Palette.RED)
+            pad(this, 18, 0)
+            elevation = dp(10).toFloat()
+            visibility = View.GONE
+            setOnClickListener { locateMe() }
+        }
+        shell.addView(recenterButton, frame(-2, 46, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL, bottom = 74))
 
         toast = label("", 12f).apply {
             background = box(Palette.color("#191d22"), Palette.BORDER, 4)
@@ -349,7 +392,10 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
             background = clickable(0, 0, 3)
             contentDescription = name
             addView(view, frame(height = -1))
-            setOnClickListener { action() }
+            setOnClickListener {
+                action()
+                if (NavEngine.driving && scene?.following == false) recenterButton.visibility = View.VISIBLE
+            }
             layoutParams = linear(36, 36)
         }
         fun icon(data: String) = IconView(this, data, Palette.color("#d3d6d9"))
@@ -587,6 +633,8 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
             progressBar?.progress = if (guidance.metrics.total > 0) (1000 * guidance.progress / guidance.metrics.total).toInt() else 0
         }
         scene?.render()
+        recenterButton.visibility =
+            if (engine.driving && scene?.following == false) View.VISIBLE else View.GONE
     }
 
     override fun onMessage(message: String) {
@@ -681,6 +729,11 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
     }
 
     private fun locateMe() {
+        if (NavEngine.driving) {
+            scene?.recenter()
+            recenterButton.visibility = View.GONE
+            return
+        }
         if (!NavEngine.hasLocationPermission) return requestPermissions()
         NavEngine.startLocation()
         if (scene?.recenter() != true) onMessage("Still waiting for your location.")

@@ -5,7 +5,6 @@ import com.akshat2482.northstar.Mode
 import com.akshat2482.northstar.NavEngine
 import com.akshat2482.northstar.core.LngLat
 import com.akshat2482.northstar.core.TurnCamera
-import com.akshat2482.northstar.core.bearingDifference
 import com.akshat2482.northstar.core.offsetPoint
 import com.mapbox.geojson.Feature
 import com.mapbox.geojson.FeatureCollection
@@ -36,6 +35,7 @@ import com.mapbox.maps.extension.style.sources.addSource
 import com.mapbox.maps.extension.style.sources.generated.GeoJsonSource
 import com.mapbox.maps.extension.style.sources.generated.geoJsonSource
 import com.mapbox.maps.extension.style.sources.generated.rasterDemSource
+import com.mapbox.maps.extension.style.sources.generated.vectorSource
 import com.mapbox.maps.extension.style.terrain.generated.setTerrain
 import com.mapbox.maps.extension.style.terrain.generated.terrain
 import com.mapbox.maps.plugin.animation.MapAnimationOptions.Companion.mapAnimationOptions
@@ -90,7 +90,7 @@ class MapScene(
         symbol("ns-destination", IconAnchor.BOTTOM)
         symbol("ns-vehicle")
         style.getLayerAs<SymbolLayer>("ns-vehicle")?.apply {
-            iconRotationAlignment(IconRotationAlignment.VIEWPORT)
+            iconRotationAlignment(IconRotationAlignment.MAP)
             iconPitchAlignment(IconPitchAlignment.VIEWPORT)
         }
     }
@@ -108,14 +108,16 @@ class MapScene(
     }
 
     private fun addBuildings() {
-        if (!style.styleSourceExists("carto")) return
-        style.addLayer(fillExtrusionLayer("ns-buildings", "carto") {
+        style.addSource(vectorSource("ns-streets") { url("mapbox://mapbox.mapbox-streets-v8") })
+        style.addLayer(fillExtrusionLayer("ns-buildings", "ns-streets") {
             sourceLayer("building")
-            minZoom(13.0)
-            fillExtrusionColor("#3a4049")
-            fillExtrusionHeight(Expression.fromRaw("""["coalesce", ["get", "render_height"], ["get", "height"], 7]"""))
-            fillExtrusionBase(Expression.fromRaw("""["coalesce", ["get", "render_min_height"], ["get", "min_height"], 0]"""))
-            fillExtrusionOpacity(0.85)
+            filter(Expression.fromRaw("""["==", ["get", "extrude"], "true"]"""))
+            minZoom(14.0)
+            fillExtrusionColor("#464d59")
+            fillExtrusionHeight(Expression.fromRaw("""["max", 8, ["to-number", ["get", "height"], 8]]"""))
+            fillExtrusionBase(Expression.fromRaw("""["to-number", ["get", "min_height"], 0]"""))
+            fillExtrusionOpacity(0.9)
+            fillExtrusionVerticalGradient(true)
         })
     }
 
@@ -195,8 +197,8 @@ class MapScene(
             val simulated = engine.mode == Mode.SIMULATING
             val bearing = if (moved) turnCamera.follow(engine.heading, if (simulated) 0.42 else 0.85)
             else turnCamera.bearing
-            // The arrow faces the screen and turns relative to the camera, like the page's marker.
-            style.getLayerAs<SymbolLayer>("ns-vehicle")?.iconRotate(bearingDifference(engine.heading, bearing))
+            // The arrow stands facing the screen and points along the road, however the map is turned.
+            style.getLayerAs<SymbolLayer>("ns-vehicle")?.iconRotate(engine.heading)
             val now = SystemClock.uptimeMillis()
             // Let the opening swoop into 3D finish before following frame by frame.
             if (following && (entering || now >= settleUntil)) {
@@ -259,17 +261,28 @@ class MapScene(
         ease(camera, 950)
     }
 
-    fun zoomBy(amount: Double) = zoomTo(map.cameraState.zoom + amount, 350)
+    /** The user has taken the camera; leave it alone until recenter. */
+    fun release() {
+        following = false
+        entering = false
+    }
+
+    fun zoomBy(amount: Double) {
+        release()
+        zoomTo(map.cameraState.zoom + amount, 350)
+    }
 
     private fun zoomTo(zoom: Double, millis: Long) {
         ease(CameraOptions.Builder().zoom(zoom).build(), millis)
     }
 
-    fun pinch(amount: Double) =
+    fun pinch(amount: Double) {
+        release()
         map.setCamera(CameraOptions.Builder().zoom(map.cameraState.zoom + amount).build())
+    }
 
     fun scrollBy(distanceX: Float, distanceY: Float) {
-        following = false
+        release()
         val center = map.pixelForCoordinate(map.cameraState.center)
         val moved = map.coordinateForPixel(ScreenCoordinate(center.x + distanceX, center.y + distanceY))
         map.setCamera(CameraOptions.Builder().center(moved).build())
@@ -278,6 +291,7 @@ class MapScene(
     fun rotateBy(degrees: Double) = adjust(bearing = map.cameraState.bearing + degrees)
 
     fun adjust(bearing: Double = map.cameraState.bearing, tilt: Double = map.cameraState.pitch) {
+        release()
         ease(CameraOptions.Builder().bearing(bearing).pitch(tilt).build(), 500)
     }
 
@@ -285,7 +299,11 @@ class MapScene(
 
     fun recenter(): Boolean {
         following = true
-        if (NavEngine.driving) return true
+        if (NavEngine.driving) {
+            entering = true // swoop back to the driving view, even if the car is standing still
+            render()
+            return true
+        }
         val point = NavEngine.location ?: return false
         move(point, 15.0, map.cameraState.bearing, map.cameraState.pitch, 900)
         return true
