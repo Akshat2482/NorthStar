@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">Northstar</string>
+    <color name="background">#090B0E</color>
+    <style name="Theme.Northstar" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/background</item>
+        <item name="android:colorAccent">#E82127</item>
+    </style>
+</resources>

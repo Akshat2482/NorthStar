@@ -1,0 +1,293 @@
+package com.akshat2482.northstar.map
+
+import android.os.SystemClock
+import com.akshat2482.northstar.Mode
+import com.akshat2482.northstar.NavEngine
+import com.akshat2482.northstar.core.LngLat
+import com.akshat2482.northstar.core.TurnCamera
+import com.akshat2482.northstar.core.bearingDifference
+import com.akshat2482.northstar.core.offsetPoint
+import com.mapbox.geojson.Feature
+import com.mapbox.geojson.FeatureCollection
+import com.mapbox.geojson.LineString
+import com.mapbox.geojson.Point
+import com.mapbox.maps.CameraOptions
+import com.mapbox.maps.EdgeInsets
+import com.mapbox.maps.MapboxMap
+import com.mapbox.maps.ScreenCoordinate
+import com.mapbox.maps.Style
+import com.mapbox.maps.extension.style.expressions.generated.Expression
+import com.mapbox.maps.extension.style.layers.addLayer
+import com.mapbox.maps.extension.style.layers.generated.SymbolLayer
+import com.mapbox.maps.extension.style.layers.generated.fillExtrusionLayer
+import com.mapbox.maps.extension.style.layers.generated.hillshadeLayer
+import com.mapbox.maps.extension.style.layers.generated.lineLayer
+import com.mapbox.maps.extension.style.layers.generated.symbolLayer
+import com.mapbox.maps.extension.style.layers.getLayerAs
+import com.mapbox.maps.extension.style.layers.properties.generated.IconAnchor
+import com.mapbox.maps.extension.style.layers.properties.generated.IconPitchAlignment
+import com.mapbox.maps.extension.style.layers.properties.generated.IconRotationAlignment
+import com.mapbox.maps.extension.style.layers.properties.generated.LineCap
+import com.mapbox.maps.extension.style.layers.properties.generated.LineJoin
+import com.mapbox.maps.extension.style.layers.properties.generated.ProjectionName
+import com.mapbox.maps.extension.style.projection.generated.projection
+import com.mapbox.maps.extension.style.projection.generated.setProjection
+import com.mapbox.maps.extension.style.sources.addSource
+import com.mapbox.maps.extension.style.sources.generated.GeoJsonSource
+import com.mapbox.maps.extension.style.sources.generated.geoJsonSource
+import com.mapbox.maps.extension.style.sources.generated.rasterDemSource
+import com.mapbox.maps.extension.style.terrain.generated.setTerrain
+import com.mapbox.maps.extension.style.terrain.generated.terrain
+import com.mapbox.maps.plugin.animation.MapAnimationOptions.Companion.mapAnimationOptions
+import com.mapbox.maps.plugin.animation.easeTo
+
+const val STYLE_URL = "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json"
+private const val DEM_URL = "mapbox://mapbox.mapbox-terrain-dem-v1"
+
+fun LngLat.toPoint(): Point = Point.fromLngLat(lng, lat)
+fun Point.toLngLat() = LngLat(longitude(), latitude())
+
+/** Draws the shared drive onto one map (phone or car), with globe, 3D terrain and 3D buildings. */
+class MapScene(
+    private val density: Float,
+    val map: MapboxMap,
+    private val style: Style,
+    private val drivePitch: Double = 55.0,
+) {
+    /** Screen area covered by panels or car chrome: left, top, right, bottom in pixels. */
+    var padding = intArrayOf(0, 0, 0, 0)
+    var following = true
+
+    private var drawnVersion = -1
+    private var drawnProgress = -1.0
+    private val turnCamera = TurnCamera()
+    private var lastVehicle: LngLat? = null
+    private var lastHeading = 0.0
+    private var entering = false
+    private var settleUntil = 0L
+    private var wasDriving = false
+    private var savedCamera: CameraOptions? = null
+    private var centeredOnFix = false
+
+    private val sources: Map<String, GeoJsonSource> =
+        listOf("ns-alternatives", "ns-route", "ns-origin", "ns-destination", "ns-location", "ns-vehicle")
+            .associateWith { geoJsonSource(it) }
+
+    init {
+        style.setProjection(projection(ProjectionName.GLOBE))
+        style.addImage("ns-origin", Markers.origin(density))
+        style.addImage("ns-destination", Markers.destination(density))
+        style.addImage("ns-location", Markers.location(density))
+        style.addImage("ns-vehicle", Markers.vehicle(density))
+        sources.values.forEach { style.addSource(it) }
+        addTerrain()
+        addBuildings()
+        line("ns-alternatives", "ns-alternatives", "#89919a", 3.0, 0.55)
+        line("ns-route-casing", "ns-route", "#4c0d12", 10.0, 0.9)
+        line("ns-route-active", "ns-route", "#e82127", 5.0, 0.98)
+        symbol("ns-origin")
+        symbol("ns-location")
+        symbol("ns-destination", IconAnchor.BOTTOM)
+        symbol("ns-vehicle")
+        style.getLayerAs<SymbolLayer>("ns-vehicle")?.apply {
+            iconRotationAlignment(IconRotationAlignment.VIEWPORT)
+            iconPitchAlignment(IconPitchAlignment.VIEWPORT)
+        }
+    }
+
+    private fun addTerrain() {
+        style.addSource(rasterDemSource("ns-dem") { url(DEM_URL); tileSize(512) })
+        style.addSource(rasterDemSource("ns-hill-dem") { url(DEM_URL); tileSize(512) })
+        style.setTerrain(terrain("ns-dem") { exaggeration(1.15) })
+        style.addLayer(hillshadeLayer("ns-hillshade", "ns-hill-dem") {
+            hillshadeExaggeration(0.28)
+            hillshadeShadowColor("#090b0e")
+            hillshadeHighlightColor("#7e8993")
+            hillshadeAccentColor("#293038")
+        })
+    }
+
+    private fun addBuildings() {
+        if (!style.styleSourceExists("carto")) return
+        style.addLayer(fillExtrusionLayer("ns-buildings", "carto") {
+            sourceLayer("building")
+            minZoom(13.0)
+            fillExtrusionColor("#3a4049")
+            fillExtrusionHeight(Expression.fromRaw("""["coalesce", ["get", "render_height"], ["get", "height"], 7]"""))
+            fillExtrusionBase(Expression.fromRaw("""["coalesce", ["get", "render_min_height"], ["get", "min_height"], 0]"""))
+            fillExtrusionOpacity(0.85)
+        })
+    }
+
+    private fun line(id: String, source: String, color: String, width: Double, opacity: Double) {
+        style.addLayer(lineLayer(id, source) {
+            lineColor(color)
+            lineWidth(width)
+            lineOpacity(opacity)
+            lineCap(LineCap.ROUND)
+            lineJoin(LineJoin.ROUND)
+        })
+    }
+
+    private fun symbol(id: String, anchor: IconAnchor = IconAnchor.CENTER) {
+        style.addLayer(symbolLayer(id, id) {
+            iconImage(id)
+            iconAnchor(anchor)
+            iconAllowOverlap(true)
+            iconIgnorePlacement(true)
+        })
+    }
+
+    private fun setPoint(source: String, point: LngLat?) {
+        val features = if (point == null) emptyList() else
+            listOf(Feature.fromGeometry(Point.fromLngLat(point.lng, point.lat)))
+        sources.getValue(source).featureCollection(FeatureCollection.fromFeatures(features))
+    }
+
+    private fun setLines(source: String, lines: List<List<LngLat>>) {
+        val features = lines.filter { it.size > 1 }.map { points ->
+            Feature.fromGeometry(LineString.fromLngLats(points.map { Point.fromLngLat(it.lng, it.lat) }))
+        }
+        sources.getValue(source).featureCollection(FeatureCollection.fromFeatures(features))
+    }
+
+    fun render() {
+        val engine = NavEngine
+        val driving = engine.driving
+        val newRoute = engine.routeVersion != drawnVersion
+        if (newRoute) {
+            drawnVersion = engine.routeVersion
+            drawnProgress = -1.0
+            setLines("ns-alternatives", if (driving) emptyList() else
+                engine.routes.filterIndexed { i, _ -> i != engine.selected }.map { it.points })
+            setLines("ns-route", listOfNotNull(engine.route?.points))
+            setPoint("ns-destination", engine.destination?.point)
+        }
+        val guidance = engine.guidance
+        if (driving && guidance != null && guidance.progress - drawnProgress >= 4) {
+            drawnProgress = guidance.progress
+            setLines("ns-route", listOf(guidance.metrics.remainingFrom(guidance.progress)))
+        }
+
+        val vehicle = engine.vehicle
+        setPoint("ns-vehicle", vehicle)
+        setPoint("ns-location", if (driving) null else engine.location)
+        setPoint("ns-origin", if (driving || engine.route == null) null else engine.route?.points?.firstOrNull())
+
+        if (driving != wasDriving) {
+            wasDriving = driving
+            if (driving) {
+                savedCamera = currentCamera()
+                following = true
+                turnCamera.reset(engine.heading)
+                lastVehicle = null
+                entering = true
+            } else {
+                savedCamera?.let { ease(it, 900) }
+                savedCamera = null
+            }
+        }
+
+        if (vehicle != null) {
+            val moved = vehicle != lastVehicle || engine.heading != lastHeading
+            lastVehicle = vehicle
+            lastHeading = engine.heading
+            val simulated = engine.mode == Mode.SIMULATING
+            val bearing = if (moved) turnCamera.follow(engine.heading, if (simulated) 0.42 else 0.85)
+            else turnCamera.bearing
+            // The arrow faces the screen and turns relative to the camera, like the page's marker.
+            style.getLayerAs<SymbolLayer>("ns-vehicle")?.iconRotate(bearingDifference(engine.heading, bearing))
+            val now = SystemClock.uptimeMillis()
+            // Let the opening swoop into 3D finish before following frame by frame.
+            if (following && (entering || now >= settleUntil)) {
+                val camera = CameraOptions.Builder()
+                    .center(offsetPoint(vehicle, bearing, 65.0).toPoint())
+                    .zoom(if (entering) 18.0 else 18.0.coerceAtLeast(map.cameraState.zoom))
+                    .bearing(bearing)
+                    .pitch(drivePitch)
+                    .padding(insets())
+                    .build()
+                // Preview jumps every frame; live GPS eases between fixes.
+                if (entering) {
+                    entering = false
+                    settleUntil = now + 700
+                    ease(camera, 700)
+                } else if (simulated) {
+                    map.setCamera(camera)
+                } else {
+                    ease(camera, 450)
+                }
+            }
+        } else if (newRoute && engine.route != null) {
+            fitRoute()
+        } else if (!centeredOnFix && engine.location != null && engine.route == null) {
+            centeredOnFix = true
+            move(engine.location!!, 15.0, 0.0, 0.0, 900)
+        }
+    }
+
+    private fun insets(extra: Double = 0.0) = EdgeInsets(
+        padding[1] + extra, padding[0] + extra, padding[3] + extra, padding[2] + extra,
+    )
+
+    private fun ease(camera: CameraOptions, millis: Long) =
+        map.easeTo(camera, mapAnimationOptions { duration(millis) })
+
+    private fun currentCamera(): CameraOptions = map.cameraState.let {
+        CameraOptions.Builder().center(it.center).zoom(it.zoom).bearing(it.bearing).pitch(it.pitch).build()
+    }
+
+    private fun move(target: LngLat, zoom: Double, bearing: Double, tilt: Double, millis: Long) {
+        ease(
+            CameraOptions.Builder()
+                .center(target.toPoint()).zoom(zoom).bearing(bearing).pitch(tilt).padding(insets())
+                .build(),
+            millis,
+        )
+    }
+
+    fun fitRoute() {
+        val route = NavEngine.route ?: return
+        if (route.points.size < 2) return
+        val camera = map.cameraForCoordinates(
+            route.points.map { it.toPoint() },
+            CameraOptions.Builder().bearing(0.0).pitch(0.0).build(),
+            insets(36.0 * density),
+            15.5,
+            null,
+        )
+        ease(camera, 950)
+    }
+
+    fun zoomBy(amount: Double) = zoomTo(map.cameraState.zoom + amount, 350)
+
+    private fun zoomTo(zoom: Double, millis: Long) {
+        ease(CameraOptions.Builder().zoom(zoom).build(), millis)
+    }
+
+    fun pinch(amount: Double) =
+        map.setCamera(CameraOptions.Builder().zoom(map.cameraState.zoom + amount).build())
+
+    fun scrollBy(distanceX: Float, distanceY: Float) {
+        following = false
+        val center = map.pixelForCoordinate(map.cameraState.center)
+        val moved = map.coordinateForPixel(ScreenCoordinate(center.x + distanceX, center.y + distanceY))
+        map.setCamera(CameraOptions.Builder().center(moved).build())
+    }
+
+    fun rotateBy(degrees: Double) = adjust(bearing = map.cameraState.bearing + degrees)
+
+    fun adjust(bearing: Double = map.cameraState.bearing, tilt: Double = map.cameraState.pitch) {
+        ease(CameraOptions.Builder().bearing(bearing).pitch(tilt).build(), 500)
+    }
+
+    val tilted: Boolean get() = map.cameraState.pitch > 15
+
+    fun recenter(): Boolean {
+        following = true
+        if (NavEngine.driving) return true
+        val point = NavEngine.location ?: return false
+        move(point, 15.0, map.cameraState.bearing, map.cameraState.pitch, 900)
+        return true
+    }
+}

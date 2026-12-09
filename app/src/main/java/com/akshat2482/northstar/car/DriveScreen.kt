@@ -1,0 +1,146 @@
+package com.akshat2482.northstar.car
+
+import android.Manifest
+import androidx.car.app.CarContext
+import androidx.car.app.CarToast
+import androidx.car.app.Screen
+import androidx.car.app.model.Action
+import androidx.car.app.model.ActionStrip
+import androidx.car.app.model.CarColor
+import androidx.car.app.model.Template
+import androidx.car.app.navigation.NavigationManager
+import androidx.car.app.navigation.NavigationManagerCallback
+import androidx.car.app.navigation.model.Destination
+import androidx.car.app.navigation.model.NavigationTemplate
+import androidx.car.app.navigation.model.RoutingInfo
+import androidx.car.app.navigation.model.Trip
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import com.akshat2482.northstar.Mode
+import com.akshat2482.northstar.NavEngine
+import com.akshat2482.northstar.R
+
+/** The car's main screen: map, turn card and map buttons. */
+class DriveScreen(context: CarContext, private val carMap: CarMap) : Screen(context), NavEngine.Listener {
+    private val navigation = context.getCarService(NavigationManager::class.java)
+    private var started = false
+    private var lastRefresh = 0L
+    private var lastTrip = 0L
+    private var lastMode = NavEngine.mode
+
+    init {
+        navigation.setNavigationManagerCallback(object : NavigationManagerCallback {
+            override fun onStopNavigation() = NavEngine.stop()
+            override fun onAutoDriveEnabled() = NavEngine.startSimulation()
+        })
+        lifecycle.addObserver(object : DefaultLifecycleObserver {
+            override fun onCreate(owner: LifecycleOwner) {
+                NavEngine.addListener(this@DriveScreen)
+                if (!NavEngine.hasLocationPermission) {
+                    CarToast.makeText(carContext, "Allow location on your phone", CarToast.LENGTH_LONG).show()
+                    carContext.requestPermissions(listOf(Manifest.permission.ACCESS_FINE_LOCATION)) { _, _ ->
+                        NavEngine.startLocation()
+                    }
+                }
+                sync()
+            }
+
+            override fun onDestroy(owner: LifecycleOwner) {
+                NavEngine.removeListener(this@DriveScreen)
+                if (started) NavEngine.stop()
+                endTrip()
+                navigation.clearNavigationManagerCallback()
+            }
+        })
+    }
+
+    override fun onDriveChanged() {
+        sync()
+        val now = System.currentTimeMillis()
+        // The host throttles templates; once a second is plenty.
+        if (NavEngine.mode != lastMode || now - lastRefresh >= 1000) {
+            lastMode = NavEngine.mode
+            lastRefresh = now
+            invalidate()
+        }
+    }
+
+    override fun onMessage(message: String) {
+        CarToast.makeText(carContext, message, CarToast.LENGTH_LONG).show()
+    }
+
+    /** Keeps Android Auto informed so it can show turns elsewhere on the dash. */
+    private fun sync() {
+        if (!NavEngine.driving) return endTrip()
+        if (!started) {
+            navigation.navigationStarted()
+            started = true
+            lastTrip = 0L
+        }
+        val now = System.currentTimeMillis()
+        if (now - lastTrip < 1000) return
+        lastTrip = now
+        val guidance = NavEngine.guidance ?: return
+        val step = guidance.nextStep ?: return
+        val toStep = guidance.distanceToNext
+        navigation.updateTrip(
+            Trip.Builder()
+                .addDestination(
+                    Destination.Builder().setName(NavEngine.destination?.name ?: "Destination").build(),
+                    estimate(guidance.remainingMeters, guidance.remainingSeconds),
+                )
+                .addStep(carStep(carContext, step), estimate(toStep, toStep / 12.0))
+                .build(),
+        )
+    }
+
+    private fun endTrip() {
+        if (!started) return
+        started = false
+        navigation.navigationEnded()
+    }
+
+    private fun mapButton(icon: Int, onClick: () -> Unit) =
+        Action.Builder().setIcon(carContext.icon(icon)).setOnClickListener { onClick() }.build()
+
+    override fun onGetTemplate(): Template {
+        val primary = when {
+            NavEngine.driving -> Action.Builder().setTitle(if (NavEngine.mode == Mode.SIMULATING) "Stop" else "End")
+                .setOnClickListener { NavEngine.stop() }.build()
+            NavEngine.destination != null -> Action.Builder().setTitle("Route")
+                .setOnClickListener { screenManager.push(RouteScreen(carContext)) }.build()
+            else -> Action.Builder().setTitle("Where to?")
+                .setOnClickListener { screenManager.push(SearchScreen(carContext)) }.build()
+        }
+        val actions = ActionStrip.Builder().addAction(primary)
+        if (!NavEngine.driving) actions.addAction(mapButton(R.drawable.ic_search) { screenManager.push(SearchScreen(carContext)) })
+        actions.addAction(mapButton(R.drawable.ic_sound) {
+            NavEngine.toggleVoice()
+            onMessage(if (NavEngine.voiceEnabled) "Voice on" else "Voice muted")
+        })
+        actions.addAction(mapButton(R.drawable.ic_tilt) {
+            carMap.scene?.let { it.adjust(tilt = if (it.tilted) 0.0 else 60.0) }
+        })
+
+        val mapActions = ActionStrip.Builder()
+            .addAction(Action.PAN)
+            .addAction(mapButton(R.drawable.ic_plus) { carMap.scene?.zoomBy(1.0) })
+            .addAction(mapButton(R.drawable.ic_minus) { carMap.scene?.zoomBy(-1.0) })
+            .addAction(mapButton(R.drawable.ic_locate) { carMap.scene?.recenter() })
+
+        val builder = NavigationTemplate.Builder()
+            .setBackgroundColor(CarColor.createCustom(0xFF15181C.toInt(), 0xFF101317.toInt()))
+            .setActionStrip(actions.build())
+            .setMapActionStrip(mapActions.build())
+
+        val guidance = NavEngine.guidance
+        val step = guidance?.nextStep
+        if (NavEngine.driving && guidance != null && step != null) {
+            builder.setNavigationInfo(
+                RoutingInfo.Builder().setCurrentStep(carStep(carContext, step), distance(guidance.distanceToNext)).build(),
+            )
+            builder.setDestinationTravelEstimate(estimate(guidance.remainingMeters, guidance.remainingSeconds))
+        }
+        return builder.build()
+    }
+}
