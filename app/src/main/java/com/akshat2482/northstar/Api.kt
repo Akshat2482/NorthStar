@@ -74,7 +74,7 @@ object Api {
         var url = "$base/${origin.lng},${origin.lat};${destination.lng},${destination.lat}" +
             "?overview=full&geometries=geojson&steps=true&alternatives=true"
         if (course != null) url += "&bearings=${course.toInt().coerceIn(0, 359)},60;"
-        if (traffic) url += "&annotations=maxspeed&access_token=" + BuildConfig.MAPBOX_TOKEN
+        if (traffic) url += "&annotations=maxspeed,congestion&access_token=" + BuildConfig.MAPBOX_TOKEN
         val body = JSONObject(get(url, "Route service"))
         val list = body.optJSONArray("routes")
         if (body.optString("code") != "Ok" || list == null || list.length() == 0) {
@@ -169,7 +169,13 @@ object Api {
             traffic,
             signals(steps),
             speedLimits(json.getJSONArray("legs").getJSONObject(0)),
+            congestion(json.getJSONArray("legs").getJSONObject(0)),
         )
+    }
+
+    private fun congestion(leg: JSONObject): List<String> {
+        val list = leg.optJSONObject("annotation")?.optJSONArray("congestion") ?: return emptyList()
+        return (0 until list.length()).map { list.optString(it) }
     }
 
     /** Mapbox reports a limit per stretch of the route, in km/h or mph. */

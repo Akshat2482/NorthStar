@@ -26,6 +26,8 @@ data class Route(
     val signals: List<LngLat> = emptyList(),
     /** Posted limit in mph for each stretch between two route points; null where unknown. */
     val speedLimits: List<Int?> = emptyList(),
+    /** Traffic on each stretch of the route: low, moderate, heavy or severe; empty without live traffic. */
+    val congestion: List<String> = emptyList(),
 )
 
 fun formatDistance(meters: Double): String {

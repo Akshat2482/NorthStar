@@ -93,11 +93,18 @@ class MapScene(
         sources.values.forEach { style.addSource(it) }
         addTerrain()
         addBuildings()
-        addTraffic()
         addLaneLines()
         line("ns-alternatives", "ns-alternatives", "#89919a", 3.0, 0.55)
-        line("ns-route-casing", "ns-route", "#4c0d12", 10.0, 0.9)
-        line("ns-route-active", "ns-route", "#e82127", 5.0, 0.98)
+        line("ns-route-casing", "ns-route", "#0b1626", 10.0, 0.9)
+        // Your route is coloured by traffic: blue is clear, yellow is slow, red is heavy.
+        style.addLayer(lineLayer("ns-route-active", "ns-route") {
+            lineColor(Expression.fromRaw("""["match", ["get", "congestion"],
+                "moderate", "#f5c518", "heavy", "#e53935", "severe", "#e53935", "#2f8cff"]"""))
+            lineWidth(5.0)
+            lineOpacity(0.98)
+            lineCap(LineCap.ROUND)
+            lineJoin(LineJoin.ROUND)
+        })
         addTrafficLights()
         symbol("ns-origin")
         symbol("ns-location")
@@ -132,21 +139,6 @@ class MapScene(
             fillExtrusionBase(Expression.fromRaw("""["to-number", ["get", "min_height"], 0]"""))
             fillExtrusionOpacity(0.9)
             fillExtrusionVerticalGradient(true)
-        })
-    }
-
-    /** Road colours by how busy they are: blue is clear, yellow is slow, red is heavy. */
-    private fun addTraffic() {
-        style.addSource(vectorSource("ns-traffic") { url("mapbox://mapbox.mapbox-traffic-v1") })
-        style.addLayer(lineLayer("ns-traffic", "ns-traffic") {
-            sourceLayer("traffic")
-            minZoom(8.0)
-            lineColor(Expression.fromRaw("""["match", ["get", "congestion"],
-                "low", "#2f8cff", "moderate", "#f5c518", "heavy", "#e53935", "severe", "#e53935", "rgba(0,0,0,0)"]"""))
-            lineWidth(Expression.fromRaw("""["interpolate", ["linear"], ["zoom"], 8, 1, 14, 3, 18, 7]"""))
-            lineOpacity(0.85)
-            lineCap(LineCap.ROUND)
-            lineJoin(LineJoin.ROUND)
         })
     }
 
@@ -220,6 +212,22 @@ class MapScene(
         sources.getValue(source).featureCollection(FeatureCollection.fromFeatures(features))
     }
 
+    /** Draws the route in pieces, one per stretch of equal traffic, so each can take its colour. */
+    private fun setRoute(points: List<LngLat>, congestion: List<String>) {
+        val features = ArrayList<Feature>()
+        var start = 0
+        while (start < points.size - 1) {
+            val label = congestion.getOrNull(start) ?: "low"
+            var end = start + 1
+            while (end < points.size - 1 && (congestion.getOrNull(end) ?: "low") == label) end++
+            features += Feature.fromGeometry(
+                LineString.fromLngLats(points.subList(start, end + 1).map { Point.fromLngLat(it.lng, it.lat) }),
+            ).also { it.addStringProperty("congestion", label) }
+            start = end
+        }
+        sources.getValue("ns-route").featureCollection(FeatureCollection.fromFeatures(features))
+    }
+
     private fun setLines(source: String, lines: List<List<LngLat>>) {
         val features = lines.filter { it.size > 1 }.map { points ->
             Feature.fromGeometry(LineString.fromLngLats(points.map { Point.fromLngLat(it.lng, it.lat) }))
@@ -236,7 +244,7 @@ class MapScene(
             drawnProgress = -1.0
             setLines("ns-alternatives", if (driving) emptyList() else
                 engine.routes.filterIndexed { i, _ -> i != engine.selected }.map { it.points })
-            setLines("ns-route", listOfNotNull(engine.route?.points))
+            engine.route?.let { setRoute(it.points, it.congestion) } ?: setLines("ns-route", emptyList())
             setPoint("ns-destination", engine.destination?.point)
             sources.getValue("ns-route-signals").featureCollection(FeatureCollection.fromFeatures(
                 engine.route?.signals.orEmpty().map { Feature.fromGeometry(it.toPoint()) }))
@@ -244,7 +252,9 @@ class MapScene(
         val guidance = engine.guidance
         if (driving && guidance != null && guidance.progress - drawnProgress >= 4) {
             drawnProgress = guidance.progress
-            setLines("ns-route", listOf(guidance.metrics.remainingFrom(guidance.progress)))
+            val ahead = guidance.metrics.remainingFrom(guidance.progress)
+            val skipped = (guidance.pose.segmentEnd - 1).coerceAtLeast(0)
+            setRoute(ahead, guidance.route.congestion.drop(skipped))
         }
 
         val laneKey = engine.junctionVersion * 2 + if (engine.showLanes) 1 else 0
