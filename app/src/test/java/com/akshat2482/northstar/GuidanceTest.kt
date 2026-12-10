@@ -60,6 +60,15 @@ class GuidanceTest {
         assertTrue(guidance.onRoute)
     }
 
+    @Test fun readsTheSpeedLimitForTheCurrentRoad() {
+        val limited = route.copy(speedLimits = listOf(25, 45))
+        val guidance = Guidance(limited)
+        assertEquals(25, guidance.speedLimit)
+        guidance.update(LngLat(0.001, 0.0005), 5.0)
+        assertEquals(45, guidance.speedLimit)
+        assertNull(Guidance(route).speedLimit)
+    }
+
     @Test fun cameraTurnsLikeThePage() {
         val camera = TurnCamera()
         assertEquals(0.0, camera.follow(1.5, 0.42), 0.001)
@@ -72,5 +81,37 @@ class GuidanceTest {
         assertEquals(-20.0, bearingDifference(350.0, 10.0), 0.001)
         assertEquals("1 hr 5 min", formatDuration(3900.0))
         assertEquals("Turn left onto Main St", maneuverLabel(route.steps[1].maneuver, "Main St"))
+    }
+}
+
+class LaneGeometryTest {
+    private val east = listOf(LngLat(0.0, 0.0), LngLat(0.001, 0.0), LngLat(0.002, 0.0))
+
+    @Test fun offsetsToTheRightOfTravel() {
+        // Heading east, right is south: the latitude drops by 3.6 m.
+        val moved = LaneGeometry.offset(east, 3.6)
+        assertEquals(-3.6 / 111320.0, moved[1].lat, 1e-9)
+        assertEquals(east[1].lng, moved[1].lng, 1e-9)
+        assertEquals(3.6 / 111320.0, LaneGeometry.offset(east, -3.6)[0].lat, 1e-9)
+    }
+
+    @Test fun drawsOneLineMoreThanLanesOnAOneWayRoad() {
+        val road = RoadWay(east, "motorway", true, 3, 0, true)
+        val lines = LaneGeometry.lines(road)
+        assertEquals(2, lines.count { it.kind == "edge" })
+        assertEquals(2, lines.count { it.kind == "divider" })
+    }
+
+    @Test fun twoWayRoadsGetACentreLine() {
+        val lines = LaneGeometry.lines(RoadWay(east, "primary", false, 2, 2, true))
+        assertEquals(1, lines.count { it.kind == "center" })
+        assertEquals(2, lines.count { it.kind == "divider" })
+        assertEquals(2, lines.count { it.kind == "edge" })
+    }
+
+    @Test fun readsLaneCounts() {
+        assertEquals(Triple(3, 0, true), LaneGeometry.counts("motorway", true, 3, null, null))
+        assertEquals(Triple(2, 2, true), LaneGeometry.counts("primary", false, 4, null, null))
+        assertEquals(Triple(2, 0, false), LaneGeometry.counts("motorway", true, null, null, null))
     }
 }

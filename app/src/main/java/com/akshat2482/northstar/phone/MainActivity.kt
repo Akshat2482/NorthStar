@@ -1,12 +1,18 @@
 package com.akshat2482.northstar.phone
 
+import android.graphics.Color
 import android.Manifest
 import androidx.activity.ComponentActivity
+import androidx.car.app.connection.CarConnection
 import androidx.activity.OnBackPressedCallback
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.text.Editable
+import android.text.TextWatcher
+import android.os.Handler
+import android.os.Looper
 import android.text.InputType
 import android.view.Gravity
 import android.view.MotionEvent
@@ -64,6 +70,7 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
     private lateinit var clearButton: TextView
     private lateinit var planButton: LinearLayout
     private lateinit var guidanceCard: LinearLayout
+    private lateinit var laneStrip: LaneStrip
     private lateinit var turnIcon: TextView
     private lateinit var turnDistance: TextView
     private lateinit var turnName: TextView
@@ -73,6 +80,17 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
     private lateinit var recenterButton: TextView
     private lateinit var speedCard: View
     private lateinit var speedText: TextView
+    private lateinit var limitCard: View
+    private lateinit var carOverlay: LinearLayout
+    private lateinit var carIcon: TextView
+    private lateinit var carDistance: TextView
+    private lateinit var carName: TextView
+    private lateinit var carEta: TextView
+    private lateinit var carSteps: LinearLayout
+    private var carConnected = false
+    private var carStepShown = -1
+    private lateinit var limitText: TextView
+    private var overLimit = false
 
     private val wide: Boolean get() = resources.configuration.screenWidthDp >= 760
     private var collapsed = false
@@ -91,6 +109,12 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         build()
         setUpMap()
+        buildCarOverlay()
+        // With Android Auto connected the car shows the map; the phone only lists the steps.
+        CarConnection(applicationContext).type.observe(this) { type ->
+            carConnected = type == CarConnection.CONNECTION_TYPE_PROJECTION
+            onDriveChanged()
+        }
         onBackPressedDispatcher.addCallback(this, backHandler)
         requestPermissions()
         handleIntent(intent)
@@ -219,6 +243,20 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
         // Top left, just under the turn card.
         shell.addView(speedCard, frame(78, -2, Gravity.TOP or Gravity.START, left = if (wide) 400 else 13, top = 88))
 
+        limitText = label("--", 26f, Color.BLACK, mono = true, bold = true).apply { gravity = Gravity.CENTER }
+        limitCard = column(
+            label("SPEED", 8f, Color.BLACK, mono = true, bold = true, spacing = 0.1f).apply { gravity = Gravity.CENTER },
+            label("LIMIT", 8f, Color.BLACK, mono = true, bold = true, spacing = 0.1f).apply { gravity = Gravity.CENTER },
+            limitText,
+        ).apply {
+            background = box(Color.WHITE, Color.BLACK, 6)
+            pad(this, 6, 6)
+            gravity = Gravity.CENTER_HORIZONTAL
+            elevation = dp(6).toFloat()
+            visibility = View.GONE
+        }
+        shell.addView(limitCard, frame(70, -2, Gravity.TOP or Gravity.START, left = (if (wide) 400 else 13) + 86, top = 88))
+
         planButton = row(
             IconView(this, Icons.PLAN, Palette.TEXT, 16).apply { layoutParams = linear(18, 18) },
             label("PLAN DRIVE", 10f, mono = true, spacing = 0.08f).apply { layoutParams = linear(-2, left = 8) },
@@ -292,6 +330,17 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
                     true
                 } else false
             }
+            // Search as you type: places near you appear after a short pause, no Enter needed.
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: Editable?) {
+                    typeAhead.removeCallbacksAndMessages(null)
+                    val query = s?.toString()?.trim().orEmpty()
+                    if (silent || query.length < 2) return
+                    typeAhead.postDelayed({ runSearch(query, hideKeyboard = false, quiet = true) }, 200)
+                }
+            })
         }
         val field = row(
             IconView(this, Icons.SEARCH, Palette.SOFT).apply { layoutParams = linear(18, 18) },
@@ -452,11 +501,13 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
             addView(voiceIcon, frame(height = -1))
             setOnClickListener { NavEngine.toggleVoice() }
         }
-        return row(
+        laneStrip = LaneStrip(this)
+        val turn = row(
             turnIcon.apply { layoutParams = linear(38, 38, right = 11) },
             column(turnDistance, turnName.apply { layoutParams = linear(top = 4) }).apply { layoutParams = linear(0, weight = 1f) },
             voice.apply { layoutParams = linear(30, 30, left = 8) },
-        ).apply {
+        )
+        return column(turn, laneStrip.apply { layoutParams = linear(height = -2, top = 8) }).apply {
             background = box(Palette.color("#f2101317"), Palette.color("#22ffffff"))
             pad(this, 11, 10)
             visibility = View.GONE
@@ -627,6 +678,55 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
             layoutParams = linear(height = 42, left = 17, top = 8, right = 17)
         }
 
+    // Phone screen while the car shows the map
+
+    private fun buildCarOverlay() {
+        carIcon = label("↑", 30f).apply { gravity = Gravity.CENTER; background = box(Palette.RED, radius = 6) }
+        carDistance = label("", 11f, Palette.SOFT, mono = true, spacing = 0.08f)
+        carName = label("", 20f, bold = true)
+        carEta = label("", 11f, Palette.MUTED, mono = true, spacing = 0.06f)
+        carSteps = column()
+        carOverlay = column(
+            label("SHOWING ON ANDROID AUTO", 9f, Palette.MUTED, mono = true, spacing = 0.12f).apply {
+                layoutParams = linear(top = 18, left = 18, right = 18)
+            },
+            row(
+                carIcon.apply { layoutParams = linear(64, 64, right = 16) },
+                column(carDistance, carName.apply { layoutParams = linear(top = 6) }).apply { layoutParams = linear(0, weight = 1f) },
+            ).apply { layoutParams = linear(top = 14, left = 18, right = 18) },
+            carEta.apply { layoutParams = linear(top = 14, left = 18, right = 18) },
+            rule().apply { layoutParams = linear(height = 1, top = 14) },
+            ScrollView(this).apply { addView(carSteps); layoutParams = linear(height = 0, weight = 1f) },
+            action("End navigation", "#202429", "#41464c") { NavEngine.stop() },
+        ).apply {
+            setBackgroundColor(Palette.BAR)
+            visibility = View.GONE
+            isClickable = true // keeps touches off the hidden map
+        }
+        shell.addView(carOverlay, frame(height = -1))
+    }
+
+    private fun updateCarOverlay(guidance: Guidance) {
+        val step = guidance.nextStep
+        carIcon.text = step?.let { maneuverGlyph(it.maneuver) } ?: "↑"
+        carDistance.text = "IN ${formatDistance(guidance.distanceToNext).uppercase()}"
+        carName.text = step?.let { maneuverLabel(it.maneuver, it.name) } ?: "Continue to destination"
+        carEta.text = "${formatDistance(guidance.remainingMeters)} left  ·  ${formatDuration(guidance.remainingSeconds)}"
+        if (guidance.stepIndex == carStepShown) return
+        carStepShown = guidance.stepIndex
+        carSteps.removeAllViews()
+        guidance.route.steps.drop(guidance.stepIndex + 1).forEach { next ->
+            carSteps.addView(row(
+                label(maneuverGlyph(next.maneuver), 20f, Palette.SOFT).apply { gravity = Gravity.CENTER; layoutParams = linear(40, 40) },
+                column(
+                    label(maneuverLabel(next.maneuver, next.name), 15f),
+                    label(formatDistance(next.distance), 11f, Palette.MUTED, mono = true).apply { layoutParams = linear(top = 3) },
+                ).apply { layoutParams = linear(0, weight = 1f, left = 10) },
+            ).apply { pad(this, 18, 11) })
+            carSteps.addView(rule())
+        }
+    }
+
     // Behaviour
 
     override fun onDriveChanged() {
@@ -648,6 +748,12 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
             turnDistance.text = "IN ${formatDistance(guidance.distanceToNext).uppercase()}"
             turnName.text = step?.let { maneuverLabel(it.maneuver, it.name) } ?: "Continue to destination"
             voiceIcon.tint(if (engine.voiceEnabled) Palette.color("#bec3c8") else Palette.color("#555a60"))
+            // Lane arrows appear when the turn is close and the map has lane data for it.
+            val lanes = if (guidance.distanceToNext <= 600) step?.lanes.orEmpty() else emptyList()
+            laneStrip.set(lanes)
+            val shift = if (lanes.isEmpty()) 0f else dp(50).toFloat()
+            speedCard.translationY = shift
+            limitCard.translationY = shift
             progressText?.text = "${formatDistance(guidance.remainingMeters)} remaining"
             progressBar?.progress = if (guidance.metrics.total > 0) (1000 * guidance.progress / guidance.metrics.total).toInt() else 0
         }
@@ -655,8 +761,31 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
         if (engine.driving) {
             val mph = Math.round(engine.currentSpeed * 2.23694).toString()
             if (speedText.text != mph) speedText.text = mph
+            val limit = engine.speedLimit
+            limitCard.visibility = if (limit != null) View.VISIBLE else View.GONE
+            if (limit != null) {
+                if (limitText.text != limit.toString()) limitText.text = limit.toString()
+                val over = Math.round(engine.currentSpeed * 2.23694) > limit
+                if (over != overLimit) {
+                    overLimit = over
+                    speedCard.background = box(if (over) Palette.RED else Palette.SURFACE, if (over) Palette.RED else Palette.BORDER, 8)
+                }
+            } else if (overLimit) {
+                overLimit = false
+                speedCard.background = box(Palette.SURFACE, Palette.BORDER, 8)
+            }
+        } else {
+            limitCard.visibility = View.GONE
         }
-        scene?.render()
+        val carMode = carConnected && engine.driving
+        carOverlay.visibility = if (carMode) View.VISIBLE else View.GONE
+        mapView.visibility = if (carMode) View.INVISIBLE else View.VISIBLE
+        if (carMode) {
+            if (guidance != null) updateCarOverlay(guidance)
+        } else {
+            carStepShown = -1
+            scene?.render()
+        }
         recenterButton.visibility =
             if (engine.driving && scene?.following == false) View.VISIBLE else View.GONE
     }
@@ -704,22 +833,29 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
     private fun choose(place: Place) {
         hideSearch()
         setCollapsed(false)
-        NavEngine.setDestination(place)
+        NavEngine.resolve(place) { result ->
+            result.onSuccess { NavEngine.setDestination(it) }
+                .onFailure { onMessage(it.message ?: "Couldn't open that place.") }
+        }
     }
 
     private fun quickSearch(query: String) {
+        silent = true
         search.setText(query)
+        silent = false
         NavEngine.search(query) { result ->
             result.onSuccess { places -> places.firstOrNull()?.let { choose(it) } ?: onMessage("No matching places found.") }
                 .onFailure { onMessage(it.message ?: "Place search is unavailable.") }
         }
     }
 
-    private fun runSearch(query: String) {
+    private fun runSearch(query: String, hideKeyboard: Boolean = true, quiet: Boolean = false) {
         if (query.isBlank()) return
-        getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(search.windowToken, 0)
-        showMessageRow("Searching real places…")
+        if (hideKeyboard) getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(search.windowToken, 0)
+        if (!quiet || results.childCount == 0) showMessageRow("Searching real places…")
+        val id = ++searchId
         NavEngine.search(query.trim()) { result ->
+            if (id != searchId) return@search // a newer search replaced this one
             result.onSuccess { places ->
                 if (places.isEmpty()) return@onSuccess showMessageRow("No matching places found.")
                 results.removeAllViews()
@@ -730,12 +866,16 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
                     ).apply {
                         background = clickable(0, 0, 4)
                         pad(this, 12, 11)
-                        setOnClickListener { search.setText(place.name); choose(place) }
+                        setOnClickListener { silent = true; search.setText(place.name); silent = false; choose(place) }
                     }, linear())
                 }
             }.onFailure { showMessageRow(it.message ?: "Place search is unavailable.") }
         }
     }
+
+    private val typeAhead = Handler(Looper.getMainLooper())
+    private var searchId = 0
+    private var silent = false
 
     private fun showMessageRow(text: String) {
         results.removeAllViews()

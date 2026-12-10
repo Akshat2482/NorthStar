@@ -3,6 +3,8 @@ package com.akshat2482.northstar.map
 import android.os.SystemClock
 import com.akshat2482.northstar.Mode
 import com.akshat2482.northstar.NavEngine
+import com.akshat2482.northstar.core.LaneGeometry
+import com.akshat2482.northstar.core.LaneLine
 import com.akshat2482.northstar.core.LngLat
 import com.akshat2482.northstar.core.TurnCamera
 import com.akshat2482.northstar.core.offsetPoint
@@ -43,6 +45,7 @@ import com.mapbox.maps.plugin.animation.easeTo
 
 const val STYLE_URL = "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json"
 private const val DEM_URL = "mapbox://mapbox.mapbox-terrain-dem-v1"
+private const val JUNCTION_ZOOM = 19.4
 
 fun LngLat.toPoint(): Point = Point.fromLngLat(lng, lat)
 fun Point.toLngLat() = LngLat(longitude(), latitude())
@@ -70,11 +73,14 @@ class MapScene(
     private var entering = false
     private var settleUntil = 0L
     private var wasDriving = false
+    private var drawnLanes = -1
+    private var junctionBlend = 0.0 // 0 normal driving view, 1 close lane-level view
+    private var junctionOffset = 0.0 // zoom added by the junction view this frame
     private var savedCamera: CameraOptions? = null
     private var centeredOnFix = false
 
     private val sources: Map<String, GeoJsonSource> =
-        listOf("ns-alternatives", "ns-route", "ns-origin", "ns-destination", "ns-location", "ns-vehicle", "ns-route-signals")
+        listOf("ns-alternatives", "ns-route", "ns-origin", "ns-destination", "ns-location", "ns-vehicle", "ns-route-signals", "ns-lanes")
             .associateWith { geoJsonSource(it) }
 
     init {
@@ -87,6 +93,8 @@ class MapScene(
         sources.values.forEach { style.addSource(it) }
         addTerrain()
         addBuildings()
+        addTraffic()
+        addLaneLines()
         line("ns-alternatives", "ns-alternatives", "#89919a", 3.0, 0.55)
         line("ns-route-casing", "ns-route", "#4c0d12", 10.0, 0.9)
         line("ns-route-active", "ns-route", "#e82127", 5.0, 0.98)
@@ -125,6 +133,49 @@ class MapScene(
             fillExtrusionOpacity(0.9)
             fillExtrusionVerticalGradient(true)
         })
+    }
+
+    /** Road colours by how busy they are: blue is clear, yellow is slow, red is heavy. */
+    private fun addTraffic() {
+        style.addSource(vectorSource("ns-traffic") { url("mapbox://mapbox.mapbox-traffic-v1") })
+        style.addLayer(lineLayer("ns-traffic", "ns-traffic") {
+            sourceLayer("traffic")
+            minZoom(8.0)
+            lineColor(Expression.fromRaw("""["match", ["get", "congestion"],
+                "low", "#2f8cff", "moderate", "#f5c518", "heavy", "#e53935", "severe", "#e53935", "rgba(0,0,0,0)"]"""))
+            lineWidth(Expression.fromRaw("""["interpolate", ["linear"], ["zoom"], 8, 1, 14, 3, 18, 7]"""))
+            lineOpacity(0.85)
+            lineCap(LineCap.ROUND)
+            lineJoin(LineJoin.ROUND)
+        })
+    }
+
+    /** Painted lanes at the next junction or exit, drawn from OpenStreetMap lane counts. */
+    private fun addLaneLines() {
+        fun kind(name: String) = Expression.fromRaw("""["==", ["get", "kind"], "$name"]""")
+        fun width(base: Double) = Expression.fromRaw(
+            """["interpolate", ["linear"], ["zoom"], 15, ${base * 0.4}, 18, ${base}, 21, ${base * 2.2}]""")
+        style.addLayer(lineLayer("ns-lane-edge", "ns-lanes") {
+            filter(kind("edge")); minZoom(15.5)
+            lineColor("#f1f3f5"); lineWidth(width(1.6)); lineOpacity(0.9)
+        })
+        style.addLayer(lineLayer("ns-lane-divider", "ns-lanes") {
+            filter(kind("divider")); minZoom(15.5)
+            lineColor("#f1f3f5"); lineWidth(width(1.4)); lineOpacity(0.8)
+            lineDasharray(listOf(3.0, 3.0))
+        })
+        style.addLayer(lineLayer("ns-lane-center", "ns-lanes") {
+            filter(kind("center")); minZoom(15.5)
+            lineColor("#f5c518"); lineWidth(width(1.4)); lineOpacity(0.85)
+        })
+    }
+
+    private fun setLaneLines(lines: List<LaneLine>) {
+        val features = lines.filter { it.points.size > 1 }.map { line ->
+            Feature.fromGeometry(LineString.fromLngLats(line.points.map { Point.fromLngLat(it.lng, it.lat) }))
+                .also { it.addStringProperty("kind", line.kind) }
+        }
+        sources.getValue("ns-lanes").featureCollection(FeatureCollection.fromFeatures(features))
     }
 
     private fun addTrafficLights() {
@@ -196,6 +247,12 @@ class MapScene(
             setLines("ns-route", listOf(guidance.metrics.remainingFrom(guidance.progress)))
         }
 
+        val laneKey = engine.junctionVersion * 2 + if (engine.showLanes) 1 else 0
+        if (laneKey != drawnLanes) {
+            drawnLanes = laneKey
+            setLaneLines(if (engine.showLanes) LaneGeometry.lines(engine.junctionRoads) else emptyList())
+        }
+
         val vehicle = engine.vehicle
         setPoint("ns-vehicle", vehicle)
         setPoint("ns-location", if (driving) null else engine.location)
@@ -233,7 +290,7 @@ class MapScene(
             if (following && (entering || now >= settleUntil)) {
                 val camera = CameraOptions.Builder()
                     .center((if (screenHeight > 0) vehicle else offsetPoint(vehicle, bearing, 65.0)).toPoint())
-                    .zoom(if (entering) driveZoom else driveZoom.coerceAtLeast(map.cameraState.zoom))
+                    .zoom(driveZoomNow(entering))
                     .bearing(bearing)
                     .pitch(drivePitch)
                     .padding(driveInsets())
@@ -255,6 +312,16 @@ class MapScene(
             centeredOnFix = true
             move(engine.location!!, 15.0, 0.0, 0.0, 900)
         }
+    }
+
+    /** Eases toward a close view near junctions, then back out, without fighting pinch-zoom. */
+    private fun driveZoomNow(entering: Boolean): Double {
+        if (entering) { junctionBlend = 0.0; junctionOffset = 0.0; return driveZoom }
+        val step = if (NavEngine.nearJunction) 0.05 else -0.04
+        junctionBlend = (junctionBlend + step).coerceIn(0.0, 1.0)
+        val chosen = (map.cameraState.zoom - junctionOffset).coerceAtLeast(driveZoom)
+        junctionOffset = junctionBlend * (JUNCTION_ZOOM - chosen).coerceAtLeast(0.0)
+        return chosen + junctionOffset
     }
 
     private fun insets(extra: Double = 0.0) = EdgeInsets(

@@ -13,6 +13,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.graphics.PathParser
+import com.akshat2482.northstar.core.Lane
 
 /** Colours and small view builders mirroring map.css. CSS px map to dp. */
 object Palette {
@@ -64,6 +65,102 @@ class IconView(context: Context, data: String, color: Int, private val size: Int
         val scale = context.dp(size) / 24f
         canvas.translate((width - 24 * scale) / 2, (height - 24 * scale) / 2)
         canvas.scale(scale, scale)
+        canvas.drawPath(path, paint)
+    }
+}
+
+/** Lane arrows for the approach to a turn: lanes you can use are bright, the others dim. */
+class LaneStrip(context: Context) : View(context) {
+    private var lanes: List<Lane> = emptyList()
+    private val stroke = context.dp(2.5f).toFloat()
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = stroke
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val divider = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#44ffffff")
+        strokeWidth = context.dp(1).toFloat()
+        pathEffect = DashPathEffect(floatArrayOf(context.dp(4).toFloat(), context.dp(4).toFloat()), 0f)
+    }
+
+    fun set(value: List<Lane>) {
+        if (value == lanes) return
+        lanes = value
+        requestLayout()
+        invalidate()
+    }
+
+    override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+        setMeasuredDimension(MeasureSpec.getSize(widthSpec), if (lanes.isEmpty()) 0 else context.dp(42))
+    }
+
+    private fun angle(indication: String) = when (indication) {
+        "straight" -> 0f
+        "slight left" -> -40f
+        "slight right" -> 40f
+        "left" -> -90f
+        "right" -> 90f
+        "sharp left" -> -135f
+        "sharp right" -> 135f
+        else -> null
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        if (lanes.isEmpty()) return
+        val cell = minOf(context.dp(38).toFloat(), width.toFloat() / lanes.size)
+        val left = (width - cell * lanes.size) / 2
+        val h = height.toFloat()
+        lanes.forEachIndexed { index, lane ->
+            val cx = left + cell * (index + 0.5f)
+            if (index > 0) canvas.drawLine(left + cell * index, h * 0.1f, left + cell * index, h * 0.9f, divider)
+            // Draw the dim marks first so the arrow the route uses ends up on top.
+            lane.indications.sortedBy { it == lane.use }.forEach { mark ->
+                paint.color = when {
+                    !lane.valid -> Color.parseColor("#5d636b")
+                    mark == lane.use || lane.use == null -> Color.WHITE
+                    else -> Color.parseColor("#8d939a")
+                }
+                drawArrow(canvas, cx, h, mark)
+            }
+        }
+    }
+
+    private fun drawArrow(canvas: Canvas, cx: Float, h: Float, mark: String) {
+        val base = h * 0.88f
+        val bend = h * 0.52f
+        val reach = h * 0.4f
+        val path = Path()
+        val tipX: Float
+        val tipY: Float
+        val heading: Float // direction the arrowhead points, degrees clockwise from up
+        if (mark == "uturn") {
+            val side = context.dp(7).toFloat()
+            path.moveTo(cx + side, base); path.lineTo(cx + side, h * 0.3f); path.lineTo(cx - side, h * 0.3f)
+            path.lineTo(cx - side, h * 0.62f)
+            tipX = cx - side; tipY = h * 0.62f; heading = 180f
+        } else {
+            val a = angle(mark)
+            if (a == null) { // "none": a plain straight lane
+                path.moveTo(cx, base); path.lineTo(cx, h * 0.2f)
+                tipX = cx; tipY = h * 0.2f; heading = 0f
+            } else {
+                val radians = Math.toRadians(a.toDouble())
+                val sx = Math.sin(radians).toFloat()
+                val sy = -Math.cos(radians).toFloat()
+                path.moveTo(cx, base); path.lineTo(cx, bend)
+                tipX = cx + sx * reach; tipY = bend + sy * reach
+                path.lineTo(tipX, tipY)
+                heading = a
+            }
+        }
+        val head = context.dp(5).toFloat()
+        for (turn in floatArrayOf(150f, -150f)) {
+            val radians = Math.toRadians((heading + turn).toDouble())
+            path.moveTo(tipX, tipY)
+            path.lineTo(tipX + Math.sin(radians).toFloat() * head, tipY - Math.cos(radians).toFloat() * head)
+        }
         canvas.drawPath(path, paint)
     }
 }

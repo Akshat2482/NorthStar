@@ -48,6 +48,9 @@ class Guidance(val route: Route) {
     /** Where the vehicle is along the road, and which way the road points there. */
     val pose: Pose get() = metrics.poseAt(progress)
 
+    /** Posted speed limit (mph) on the road you are on, when the route data has one. */
+    val speedLimit: Int? get() = route.speedLimits.getOrNull(pose.segmentEnd - 1)
+
     fun advanceTo(distance: Double) {
         progress = maxOf(progress, distance.coerceAtMost(metrics.total))
         while (stepIndex < route.steps.size - 1 && stepAlong[stepIndex] - progress < 15) stepIndex++

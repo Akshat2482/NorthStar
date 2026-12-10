@@ -3,6 +3,7 @@ package com.akshat2482.northstar
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
+import java.io.IOException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.Location
@@ -24,7 +25,9 @@ import com.akshat2482.northstar.core.*
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 
-private const val MOVING_SPEED = 2.5 // m/s; below this GPS direction is unreliable
+private const val MOVING_SPEED = 2.5 // m/s; above this the arrow follows the road
+private const val STEP_SPEED = 0.7 // m/s; above this GPS says which way you are going
+private const val COMPASS_HOLD = 3000L // ms the compass waits after GPS gave a direction
 
 enum class Mode { IDLE, NAVIGATING, SIMULATING }
 
@@ -78,6 +81,9 @@ object NavEngine {
     private var lastReroute = 0L
     private var speed = 0.0 // metres per second from the last fix
 
+    /** The posted limit (mph) where you are driving, or null when unknown. */
+    val speedLimit: Int? get() = if (driving) guidance?.speedLimit else null
+
     /** Speed in metres per second: from GPS when driving, from the pace of a preview drive. */
     val currentSpeed: Double
         get() = when (mode) {
@@ -86,6 +92,48 @@ object NavEngine {
             Mode.IDLE -> 0.0
         }
     private var fixTime = 0L
+
+    // Lane-level detail for the next junction or exit, loaded from OpenStreetMap ahead of time.
+    var junctionRoads: List<RoadWay> = emptyList(); private set
+    var junctionVersion = 0; private set
+    private var junctionStep = -1
+
+    /** Close to a junction that has lane data: the map zooms in for a lane-level view. */
+    val nearJunction: Boolean
+        get() = driving && junctionRoads.isNotEmpty() && (guidance?.distanceToNext ?: Double.MAX_VALUE) < 170
+
+    /** The lane lines are drawn from here until the junction is passed. */
+    val showLanes: Boolean
+        get() = driving && junctionRoads.isNotEmpty() && (guidance?.distanceToNext ?: Double.MAX_VALUE) < 450
+
+    private fun updateJunction() {
+        val current = guidance ?: return
+        if (current.stepIndex != junctionStep && junctionRoads.isNotEmpty()) {
+            junctionRoads = emptyList()
+            junctionVersion++
+        }
+        val step = current.nextStep ?: return
+        if (current.stepIndex == junctionStep || current.distanceToNext > 1500 || step.maneuver.type == "arrive") return
+        val index = current.stepIndex
+        junctionStep = index
+        val at = step.maneuver.location
+        network.execute {
+            val roads = runCatching { Api.roadsNear(at, 140.0) }.getOrNull()
+            main.post {
+                if (junctionStep == index && !roads.isNullOrEmpty()) {
+                    junctionRoads = roads
+                    junctionVersion++
+                    changed()
+                }
+            }
+        }
+    }
+
+    private fun clearJunction() {
+        junctionStep = -1
+        if (junctionRoads.isNotEmpty()) { junctionRoads = emptyList(); junctionVersion++ }
+    }
+    private var gpsHeadingAt = 0L
     private var glideProgress = 0.0
     private var glidePoint: LngLat? = null
 
@@ -110,9 +158,21 @@ object NavEngine {
     private fun changed() = listeners.forEach { it.onDriveChanged() }
     fun message(text: String) = listeners.forEach { it.onMessage(text) }
 
+    /** Places matching [query], nearest to you first; falls back to a slower free search. */
     fun search(query: String, done: (Result<List<Place>>) -> Unit) {
+        val near = origin
         network.execute {
-            val result = runCatching { Api.search(query) }
+            val result = runCatching { Api.suggest(query, near).ifEmpty { throw IOException("none") } }
+                .recoverCatching { Api.search(query) }
+            main.post { done(result) }
+        }
+    }
+
+    /** Fills in the coordinates of a search suggestion, then hands back the place. */
+    fun resolve(place: Place, done: (Result<Place>) -> Unit) {
+        if (place.id == null) return done(Result.success(place))
+        network.execute {
+            val result = runCatching { Api.retrieve(place) }
             main.post { done(result) }
         }
     }
@@ -150,6 +210,7 @@ object NavEngine {
                     selected = 0
                     guidance = Guidance(it[0])
                     announced = -1
+                    clearJunction()
                     if (mode == Mode.NAVIGATING) snapToRoad()
                     routeVersion++
                 }.onFailure {
@@ -229,6 +290,7 @@ object NavEngine {
             if (mode != Mode.SIMULATING) return
             val fraction = ((System.currentTimeMillis() - simulationStart).toDouble() / simulationLength).coerceIn(0.0, 1.0)
             current.advanceTo(current.metrics.total * fraction)
+            updateJunction()
             heading = current.metrics.poseAt(current.progress).heading
             if (fraction >= 1.0) {
                 stop()
@@ -279,6 +341,7 @@ object NavEngine {
         val wasNavigating = mode == Mode.NAVIGATING
         mode = Mode.IDLE
         stopSimulation()
+        clearJunction()
         main.removeCallbacks(glide)
         glidePoint = null
         tts?.stop()
@@ -372,6 +435,7 @@ object NavEngine {
         override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
         override fun onSensorChanged(event: SensorEvent) {
             if (mode == Mode.SIMULATING || moving) return
+            if (SystemClock.elapsedRealtime() - gpsHeadingAt < COMPASS_HOLD) return
             SensorManager.getRotationMatrixFromVector(rotation, event.values)
             // Lying flat, the top edge is the front. Held upright (in a mount), the back camera is.
             val upright = Math.abs(rotation[8]) < 0.7f
@@ -410,11 +474,17 @@ object NavEngine {
         fixTime = SystemClock.elapsedRealtime()
         speed = if (fix.hasSpeed()) fix.speed.toDouble() else 0.0
         course = if (fix.hasBearing() && fix.hasSpeed() && fix.speed > 3f) fix.bearing.toDouble() else null
-        if (mode != Mode.SIMULATING && moving) {
-            if (fix.hasBearing() && fix.hasSpeed()) {
-                heading = smoothBearing(heading, fix.bearing.toDouble(), 0.4)
-            } else if (previous != null && distanceBetween(previous, point) > 5) {
-                heading = smoothBearing(heading, bearingBetween(previous, point), 0.4)
+        if (mode != Mode.SIMULATING) {
+            // Any real movement, even slow or slight, turns the arrow the way you are going.
+            val travelled = if (previous != null) distanceBetween(previous, point) else 0.0
+            val direction = when {
+                fix.hasBearing() && speed > STEP_SPEED -> fix.bearing.toDouble()
+                previous != null && travelled > maxOf(3.0, accuracy * 0.5) -> bearingBetween(previous, point)
+                else -> null
+            }
+            if (direction != null) {
+                heading = smoothBearing(heading, direction, 0.5)
+                gpsHeadingAt = SystemClock.elapsedRealtime()
             }
         }
         val current = guidance
@@ -434,6 +504,7 @@ object NavEngine {
                 message("You have arrived.")
                 return
             }
+            updateJunction()
             announce()
         }
         changed()

@@ -4,6 +4,8 @@ import android.app.Presentation
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.view.Gravity
+import android.widget.FrameLayout
 import androidx.car.app.AppManager
 import androidx.car.app.CarContext
 import androidx.car.app.SurfaceCallback
@@ -30,6 +32,7 @@ class CarMap(
     private var virtualDisplay: VirtualDisplay? = null
     private var presentation: Presentation? = null
     private var mapView: MapView? = null
+    private var speed: CarSpeed? = null
     var scene: MapScene? = null; private set
 
     private var width = 0
@@ -65,7 +68,13 @@ class CarMap(
         MapboxOptions.accessToken = BuildConfig.MAPBOX_TOKEN
         val view = MapView(screen.context, MapInitOptions(screen.context, textureView = true, styleUri = null))
         view.setViewTreeLifecycleOwner(owner) // a Presentation has none of its own
-        screen.setContentView(view)
+        val speedCard = CarSpeed(screen.context)
+        val layout = FrameLayout(screen.context).apply {
+            addView(view, FrameLayout.LayoutParams(-1, -1))
+            addView(speedCard, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START))
+        }
+        screen.setContentView(layout)
+        speed = speedCard
         screen.show()
         view.onStart()
         val map = view.mapboxMap
@@ -86,7 +95,21 @@ class CarMap(
         scene?.let { applyPadding(it); it.render() }
     }
 
+    /** Keeps the speed card in the top left of the part of the screen the car UI leaves free. */
+    private fun placeSpeed() {
+        val card = speed ?: return
+        val margin = (12 * card.resources.displayMetrics.density).toInt()
+        (card.layoutParams as? FrameLayout.LayoutParams)?.let {
+            if (it.leftMargin != visible.left + margin || it.topMargin != visible.top + margin) {
+                it.leftMargin = visible.left + margin
+                it.topMargin = visible.top + margin
+                card.layoutParams = it
+            }
+        }
+    }
+
     private fun applyPadding(target: MapScene) {
+        placeSpeed()
         if (visible.isEmpty) return
         target.padding = intArrayOf(
             visible.left, visible.top,
@@ -105,7 +128,13 @@ class CarMap(
         scene?.pinch(ln(scaleFactor.toDouble()) / ln(2.0))
     }
 
-    override fun onDriveChanged() { scene?.render() }
+    override fun onDriveChanged() {
+        scene?.render()
+        speed?.show(
+            if (NavEngine.driving) Math.round(NavEngine.currentSpeed * 2.23694).toInt() else null,
+            NavEngine.speedLimit,
+        )
+    }
 
     private fun release() {
         scene = null
@@ -114,6 +143,7 @@ class CarMap(
             it.onDestroy()
         }
         mapView = null
+        speed = null
         presentation?.dismiss()
         presentation = null
         virtualDisplay?.release()

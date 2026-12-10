@@ -1,0 +1,96 @@
+package com.akshat2482.northstar.core
+
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+
+private const val M_PER_DEG = 111320.0
+const val LANE_WIDTH = 3.6 // metres, a typical US lane
+
+/** A road from OpenStreetMap, [points] in the direction traffic travels when [oneway]. */
+data class RoadWay(
+    val points: List<LngLat>,
+    val highway: String,
+    val oneway: Boolean,
+    /** Lanes in the direction of the way. */
+    val forward: Int,
+    /** Lanes against it; 0 on one-way roads. */
+    val backward: Int,
+    /** False when OpenStreetMap has no lane count and the number is a guess. */
+    val counted: Boolean,
+)
+
+/** One painted line: an [edge] of the road, a [divider] between lanes, or the [center] line. */
+data class LaneLine(val points: List<LngLat>, val kind: String)
+
+object LaneGeometry {
+    /** Moves a line sideways: positive [meters] is to the right of the direction it runs. */
+    fun offset(points: List<LngLat>, meters: Double): List<LngLat> {
+        if (points.size < 2) return points
+        val lat0 = points[points.size / 2].lat
+        val lngScale = M_PER_DEG * max(0.01, cos(Math.toRadians(lat0)))
+        // Unit direction of each segment in metres (x east, y north).
+        val dirs = (1 until points.size).map { i ->
+            val dx = (points[i].lng - points[i - 1].lng) * lngScale
+            val dy = (points[i].lat - points[i - 1].lat) * M_PER_DEG
+            val length = hypot(dx, dy)
+            if (length > 0) Pair(dx / length, dy / length) else Pair(0.0, 0.0)
+        }
+        return points.mapIndexed { i, p ->
+            val before = dirs[max(0, i - 1)]
+            val after = dirs[min(dirs.size - 1, i)]
+            // Right-hand normal of a direction (dx, dy) is (dy, -dx); average the two at a corner.
+            var nx = before.second + after.second
+            var ny = -(before.first + after.first)
+            val length = hypot(nx, ny)
+            if (length < 1e-9) {
+                nx = after.second; ny = -after.first
+            } else {
+                nx /= length; ny /= length
+                // Keep the offset width constant around a bend, but cap it on sharp corners.
+                val cosHalf = nx * after.second + ny * -after.first
+                val stretch = if (cosHalf > 0.5) 1.0 / cosHalf else 2.0
+                nx *= stretch; ny *= stretch
+            }
+            LngLat(p.lng + nx * meters / lngScale, p.lat + ny * meters / M_PER_DEG)
+        }
+    }
+
+    /** The painted lines of one road: edges, dividers between lanes, and a centre line if two-way. */
+    fun lines(road: RoadWay): List<LaneLine> {
+        val out = ArrayList<LaneLine>()
+        val right = road.forward * LANE_WIDTH
+        if (road.oneway) {
+            // One-way roads are drawn centred on the way, so the route line runs down the middle.
+            val half = right / 2
+            out += LaneLine(offset(road.points, -half), "edge")
+            out += LaneLine(offset(road.points, half), "edge")
+            for (k in 1 until road.forward) out += LaneLine(offset(road.points, -half + k * LANE_WIDTH), "divider")
+        } else {
+            out += LaneLine(road.points, "center")
+            out += LaneLine(offset(road.points, right), "edge")
+            for (k in 1 until road.forward) out += LaneLine(offset(road.points, k * LANE_WIDTH), "divider")
+            out += LaneLine(offset(road.points, -road.backward * LANE_WIDTH), "edge")
+            for (k in 1 until road.backward) out += LaneLine(offset(road.points, -k * LANE_WIDTH), "divider")
+        }
+        return out
+    }
+
+    fun lines(roads: List<RoadWay>): List<LaneLine> = roads.flatMap { lines(it) }
+
+    /** Lane counts from OpenStreetMap tags; guesses by road type when the tags are missing. */
+    fun counts(highway: String, oneway: Boolean, lanes: Int?, forward: Int?, backward: Int?): Triple<Int, Int, Boolean> {
+        if (oneway) {
+            val count = lanes ?: forward
+            return if (count != null) Triple(count.coerceIn(1, 8), 0, true)
+            else Triple(if (highway == "motorway" || highway == "trunk") 2 else 1, 0, false)
+        }
+        if (forward != null && backward != null) return Triple(forward.coerceIn(1, 6), backward.coerceIn(1, 6), true)
+        if (lanes != null) {
+            val f = forward ?: (lanes + 1) / 2
+            return Triple(f.coerceIn(1, 6), (backward ?: (lanes - f)).coerceIn(1, 6), true)
+        }
+        return Triple(1, 1, false)
+    }
+}

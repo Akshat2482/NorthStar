@@ -21,7 +21,7 @@ class SearchScreen(context: CarContext, private val initial: String = "") : Scre
         if (initial.isNotBlank()) search(initial)
     }
 
-    // Searches only on submit: Nominatim does not allow type-ahead.
+    // Places update as you type; with no Mapbox token this falls back to a slower free search.
     private fun search(query: String) {
         if (query.isBlank()) return
         val id = ++request
@@ -39,12 +39,20 @@ class SearchScreen(context: CarContext, private val initial: String = "") : Scre
         if (NavEngine.location == null) {
             CarToast.makeText(carContext, "Routing from map center until GPS is ready", CarToast.LENGTH_LONG).show()
         }
-        NavEngine.setDestination(place)
-        screenManager.push(RouteScreen(carContext))
+        NavEngine.resolve(place) { result ->
+            result.onSuccess {
+                NavEngine.setDestination(it)
+                screenManager.push(RouteScreen(carContext))
+            }.onFailure { CarToast.makeText(carContext, "Couldn't open that place", CarToast.LENGTH_LONG).show() }
+        }
     }
 
     override fun onGetTemplate(): Template {
         val builder = SearchTemplate.Builder(object : SearchTemplate.SearchCallback {
+            override fun onSearchTextChanged(searchText: String) {
+                if (searchText.trim().length >= 2) search(searchText.trim())
+            }
+
             override fun onSearchSubmitted(searchText: String) {
                 search(searchText)
                 invalidate()

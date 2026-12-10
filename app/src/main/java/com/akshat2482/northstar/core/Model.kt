@@ -5,9 +5,18 @@ import kotlin.math.roundToInt
 import java.util.Locale
 
 data class LngLat(val lng: Double, val lat: Double)
-data class Place(val name: String, val label: String, val point: LngLat)
+/** [id] is set on search suggestions, which have no coordinates until they are picked. */
+data class Place(val name: String, val label: String, val point: LngLat, val id: String? = null)
 data class Maneuver(val type: String, val modifier: String?, val location: LngLat)
-data class Step(val name: String, val distance: Double, val maneuver: Maneuver)
+/** One lane on the approach to a maneuver. [use] is the arrow of this lane the route takes. */
+data class Lane(val indications: List<String>, val valid: Boolean, val use: String?)
+
+data class Step(
+    val name: String,
+    val distance: Double,
+    val maneuver: Maneuver,
+    val lanes: List<Lane> = emptyList(),
+)
 data class Route(
     val points: List<LngLat>,
     val distance: Double,
@@ -15,6 +24,8 @@ data class Route(
     val steps: List<Step>,
     val trafficAware: Boolean = false,
     val signals: List<LngLat> = emptyList(),
+    /** Posted limit in mph for each stretch between two route points; null where unknown. */
+    val speedLimits: List<Int?> = emptyList(),
 )
 
 fun formatDistance(meters: Double): String {
