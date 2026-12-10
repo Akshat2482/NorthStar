@@ -90,6 +90,14 @@ class RouteMetrics(val points: List<LngLat>) {
         return RouteMatch(closest, along)
     }
 
+    /** The stretch of the route between two distances along it. */
+    fun slice(from: Double, to: Double): List<LngLat> {
+        if (points.size < 2 || to <= from) return emptyList()
+        val start = poseAt(from)
+        val end = poseAt(to)
+        return listOf(start.point) + points.subList(start.segmentEnd, end.segmentEnd) + end.point
+    }
+
     /** The part of the route still ahead of [distance]. */
     fun remainingFrom(distance: Double): List<LngLat> {
         if (points.size < 2) return points

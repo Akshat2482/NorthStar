@@ -96,6 +96,9 @@ object NavEngine {
     // Lane-level detail for the next junction or exit, loaded from OpenStreetMap ahead of time.
     var junctionRoads: List<RoadWay> = emptyList(); private set
     var junctionVersion = 0; private set
+    /** One line along each lane the route can use for the next turn, when lane data allows. */
+    var junctionUse: List<List<LngLat>> = emptyList(); private set
+    val hasLaneUse: Boolean get() = junctionUse.isNotEmpty()
     private var junctionStep = -1
 
     /** Close to a junction that has lane data: the map zooms in for a lane-level view. */
@@ -110,6 +113,7 @@ object NavEngine {
         val current = guidance ?: return
         if (current.stepIndex != junctionStep && junctionRoads.isNotEmpty()) {
             junctionRoads = emptyList()
+            junctionUse = emptyList()
             junctionVersion++
         }
         val step = current.nextStep ?: return
@@ -121,6 +125,7 @@ object NavEngine {
             val roads = runCatching { Api.roadsNear(at, 140.0) }.getOrNull()
             main.post {
                 if (junctionStep == index && !roads.isNullOrEmpty()) {
+                    junctionUse = usableLanes(current, step, roads)
                     junctionRoads = roads
                     junctionVersion++
                     changed()
@@ -129,9 +134,20 @@ object NavEngine {
         }
     }
 
+    /** Lines along the lanes to use for [step], matched to the road they are on. */
+    private fun usableLanes(current: Guidance, step: Step, roads: List<RoadWay>): List<List<LngLat>> {
+        if (step.lanes.none { it.valid }) return emptyList()
+        val end = current.progress + current.distanceToNext
+        val road = LaneGeometry.roadAt(
+            current.metrics.poseAt(end - 40).point, current.metrics.poseAt(end - 40).heading, roads,
+        ) ?: return emptyList()
+        val approach = current.metrics.slice(maxOf(0.0, end - 130), end + 6)
+        return LaneGeometry.usableLanes(approach, step.lanes, road.oneway)
+    }
+
     private fun clearJunction() {
         junctionStep = -1
-        if (junctionRoads.isNotEmpty()) { junctionRoads = emptyList(); junctionVersion++ }
+        if (junctionRoads.isNotEmpty()) { junctionRoads = emptyList(); junctionUse = emptyList(); junctionVersion++ }
     }
     private var gpsHeadingAt = 0L
     private var glideProgress = 0.0

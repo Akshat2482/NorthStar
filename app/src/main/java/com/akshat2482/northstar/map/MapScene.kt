@@ -7,6 +7,7 @@ import com.akshat2482.northstar.core.LaneGeometry
 import com.akshat2482.northstar.core.LaneLine
 import com.akshat2482.northstar.core.LngLat
 import com.akshat2482.northstar.core.TurnCamera
+import com.akshat2482.northstar.core.normalizeBearing
 import com.akshat2482.northstar.core.offsetPoint
 import com.mapbox.geojson.Feature
 import com.mapbox.geojson.FeatureCollection
@@ -80,7 +81,7 @@ class MapScene(
     private var centeredOnFix = false
 
     private val sources: Map<String, GeoJsonSource> =
-        listOf("ns-alternatives", "ns-route", "ns-origin", "ns-destination", "ns-location", "ns-vehicle", "ns-route-signals", "ns-lanes")
+        listOf("ns-alternatives", "ns-route", "ns-origin", "ns-destination", "ns-location", "ns-vehicle", "ns-route-signals", "ns-lanes", "ns-lane-use")
             .associateWith { geoJsonSource(it) }
 
     init {
@@ -111,7 +112,7 @@ class MapScene(
         symbol("ns-destination", IconAnchor.BOTTOM)
         symbol("ns-vehicle")
         style.getLayerAs<SymbolLayer>("ns-vehicle")?.apply {
-            iconRotationAlignment(IconRotationAlignment.MAP)
+            iconRotationAlignment(IconRotationAlignment.VIEWPORT)
             iconPitchAlignment(IconPitchAlignment.VIEWPORT)
         }
     }
@@ -147,6 +148,15 @@ class MapScene(
         fun kind(name: String) = Expression.fromRaw("""["==", ["get", "kind"], "$name"]""")
         fun width(base: Double) = Expression.fromRaw(
             """["interpolate", ["linear"], ["zoom"], 15, ${base * 0.4}, 18, ${base}, 21, ${base * 2.2}]""")
+        // The lanes to be in for the next turn, as wide as a real lane at every zoom.
+        style.addLayer(lineLayer("ns-lane-use", "ns-lane-use") {
+            minZoom(15.5)
+            lineColor("#2f8cff")
+            lineOpacity(0.6)
+            lineWidth(Expression.fromRaw("""["interpolate", ["exponential", 2], ["zoom"], 14, 1, 22, 256]"""))
+            lineCap(LineCap.BUTT)
+            lineJoin(LineJoin.ROUND)
+        })
         style.addLayer(lineLayer("ns-lane-edge", "ns-lanes") {
             filter(kind("edge")); minZoom(15.5)
             lineColor("#f1f3f5"); lineWidth(width(1.6)); lineOpacity(0.9)
@@ -261,6 +271,7 @@ class MapScene(
         if (laneKey != drawnLanes) {
             drawnLanes = laneKey
             setLaneLines(if (engine.showLanes) LaneGeometry.lines(engine.junctionRoads) else emptyList())
+            setLines("ns-lane-use", if (engine.showLanes) engine.junctionUse else emptyList())
         }
 
         val vehicle = engine.vehicle
@@ -293,9 +304,10 @@ class MapScene(
             val simulated = !live && engine.mode == Mode.SIMULATING
             val bearing = if (moved) turnCamera.follow(facing, if (live) 0.2 else 0.42)
             else turnCamera.bearing
-            // The arrow stands facing the screen and points along the road, however the map is turned.
-            style.getLayerAs<SymbolLayer>("ns-vehicle")?.iconRotate(facing)
             val now = SystemClock.uptimeMillis()
+            // The arrow stands facing the screen; turn it by how far the road is from straight up.
+            val shownBearing = if (following && !entering && now >= settleUntil) bearing else map.cameraState.bearing
+            style.getLayerAs<SymbolLayer>("ns-vehicle")?.iconRotate(normalizeBearing(facing - shownBearing))
             // Let the opening swoop into 3D finish before following frame by frame.
             if (following && (entering || now >= settleUntil)) {
                 val camera = CameraOptions.Builder()

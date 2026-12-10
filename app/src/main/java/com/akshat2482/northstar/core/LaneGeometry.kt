@@ -77,6 +77,28 @@ object LaneGeometry {
         return out
     }
 
+    /** The road the route is on at [point], heading [heading]; null when none is close enough. */
+    fun roadAt(point: LngLat, heading: Double, roads: List<RoadWay>): RoadWay? =
+        roads.mapNotNull { road ->
+            val metrics = RouteMetrics(road.points)
+            val match = metrics.match(point) ?: return@mapNotNull null
+            val along = metrics.poseAt(match.alongRoute).heading
+            val against = kotlin.math.abs(bearingDifference(heading, along)) > 90
+            // One-way roads only count when they run the way the route does.
+            if (match.distance > 15 || (road.oneway && against)) null else Pair(road, match.distance)
+        }.minByOrNull { it.second }?.first
+
+    /**
+     * One line along each lane the route can use for its next manoeuvre ([lanes] run left to right),
+     * offset sideways from [approach], the route's own line on the road.
+     */
+    fun usableLanes(approach: List<LngLat>, lanes: List<Lane>, oneway: Boolean): List<List<LngLat>> =
+        lanes.withIndex().filter { it.value.valid }.map { (i, _) ->
+            // One-way roads are drawn centred on the route line; two-way lanes start at the centre line.
+            val shift = if (oneway) (i - (lanes.size - 1) / 2.0) * LANE_WIDTH else (i + 0.5) * LANE_WIDTH
+            offset(approach, shift)
+        }
+
     fun lines(roads: List<RoadWay>): List<LaneLine> = roads.flatMap { lines(it) }
 
     /** Lane counts from OpenStreetMap tags; guesses by road type when the tags are missing. */

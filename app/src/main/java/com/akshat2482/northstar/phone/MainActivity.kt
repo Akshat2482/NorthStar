@@ -19,6 +19,7 @@ import android.view.MotionEvent
 import android.view.ViewConfiguration
 import kotlin.math.hypot
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -88,6 +89,7 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
     private lateinit var carEta: TextView
     private lateinit var carSteps: LinearLayout
     private var carConnected = false
+    private var splash: SplashView? = null
     private var carStepShown = -1
     private lateinit var limitText: TextView
     private var overLimit = false
@@ -108,6 +110,9 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
         MapboxOptions.accessToken = BuildConfig.MAPBOX_TOKEN
         WindowCompat.setDecorFitsSystemWindows(window, false)
         build()
+        if (savedInstanceState == null) { // not on rotation, only a fresh start
+            splash = SplashView(this).also { addContentView(it, ViewGroup.LayoutParams(-1, -1)) }
+        }
         setUpMap()
         buildCarOverlay()
         // With Android Auto connected the car shows the map; the phone only lists the steps.
@@ -138,6 +143,7 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
         }
         map.loadStyle(STYLE_URL) { style ->
             status.text = "MAP ONLINE"
+            splash?.ready()
             scene = MapScene(resources.displayMetrics.density, map, style, if (wide) 55.0 else 45.0)
             updatePadding()
             scene?.render()
@@ -749,7 +755,9 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
             turnName.text = step?.let { maneuverLabel(it.maneuver, it.name) } ?: "Continue to destination"
             voiceIcon.tint(if (engine.voiceEnabled) Palette.color("#bec3c8") else Palette.color("#555a60"))
             // Lane arrows appear when the turn is close and the map has lane data for it.
-            val lanes = if (guidance.distanceToNext <= 600) step?.lanes.orEmpty() else emptyList()
+            // The card is only a fallback for when the lanes can't be shown on the map itself.
+            val onMap = engine.showLanes && engine.hasLaneUse
+            val lanes = if (guidance.distanceToNext <= 600 && !onMap) step?.lanes.orEmpty() else emptyList()
             laneStrip.set(lanes)
             val shift = if (lanes.isEmpty()) 0f else dp(50).toFloat()
             speedCard.translationY = shift

@@ -115,3 +115,37 @@ class LaneGeometryTest {
         assertEquals(Triple(2, 0, false), LaneGeometry.counts("motorway", true, null, null, null))
     }
 }
+
+class LaneHighlightTest {
+    private val east = listOf(LngLat(0.0, 0.0), LngLat(0.001, 0.0), LngLat(0.002, 0.0))
+
+    @Test fun highlightsOnlyTheUsableLanes() {
+        val lanes = listOf(Lane(listOf("left"), true, "left"), Lane(listOf("straight"), false, null), Lane(listOf("straight"), false, null))
+        val lines = LaneGeometry.usableLanes(east, lanes, true)
+        assertEquals(1, lines.size)
+        // Left of an eastbound road is north: the leftmost of three lanes sits one lane width up.
+        assertEquals(3.6 / 111320.0, lines[0][1].lat, 1e-9)
+    }
+
+    @Test fun twoWayLanesStartAtTheCentreLine() {
+        val lanes = listOf(Lane(listOf("straight"), true, null), Lane(listOf("right"), true, "right"))
+        val lines = LaneGeometry.usableLanes(east, lanes, false)
+        assertEquals(-1.8 / 111320.0, lines[0][1].lat, 1e-9)
+        assertEquals(-5.4 / 111320.0, lines[1][1].lat, 1e-9)
+    }
+
+    @Test fun findsTheRoadTheRouteIsOn() {
+        val north = RoadWay(listOf(LngLat(0.0005, -0.001), LngLat(0.0005, 0.001)), "primary", true, 2, 0, true)
+        val along = RoadWay(east, "primary", true, 2, 0, true)
+        assertEquals(along, LaneGeometry.roadAt(LngLat(0.001, 0.00002), 90.0, listOf(north, along)))
+        // A one-way road running the other way is not the road being driven.
+        assertNull(LaneGeometry.roadAt(LngLat(0.001, 0.00002), 270.0, listOf(along)))
+    }
+
+    @Test fun slicesTheRoute() {
+        val metrics = RouteMetrics(east)
+        val part = metrics.slice(50.0, 150.0)
+        assertEquals(3, part.size)
+        assertEquals(0.001, part[1].lng, 1e-9)
+    }
+}
