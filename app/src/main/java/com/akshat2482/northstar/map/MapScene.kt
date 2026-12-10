@@ -74,7 +74,7 @@ class MapScene(
     private var centeredOnFix = false
 
     private val sources: Map<String, GeoJsonSource> =
-        listOf("ns-alternatives", "ns-route", "ns-origin", "ns-destination", "ns-location", "ns-vehicle")
+        listOf("ns-alternatives", "ns-route", "ns-origin", "ns-destination", "ns-location", "ns-vehicle", "ns-route-signals")
             .associateWith { geoJsonSource(it) }
 
     init {
@@ -133,8 +133,14 @@ class MapScene(
             filter(Expression.fromRaw("""["==", ["get", "class"], "traffic_signals"]"""))
             minZoom(14.5)
             iconImage("ns-signal")
+            iconOcclusionOpacity(1.0) // stay visible behind 3D buildings and hills
+        })
+        // Lights on the chosen route; placed above, so they hide a map icon at the same spot.
+        style.addLayer(symbolLayer("ns-route-signals", "ns-route-signals") {
+            minZoom(13.0)
+            iconImage("ns-signal")
             iconAllowOverlap(true)
-            iconIgnorePlacement(true)
+            iconOcclusionOpacity(1.0)
         })
     }
 
@@ -181,6 +187,8 @@ class MapScene(
                 engine.routes.filterIndexed { i, _ -> i != engine.selected }.map { it.points })
             setLines("ns-route", listOfNotNull(engine.route?.points))
             setPoint("ns-destination", engine.destination?.point)
+            sources.getValue("ns-route-signals").featureCollection(FeatureCollection.fromFeatures(
+                engine.route?.signals.orEmpty().map { Feature.fromGeometry(it.toPoint()) }))
         }
         val guidance = engine.guidance
         if (driving && guidance != null && guidance.progress - drawnProgress >= 4) {
@@ -195,6 +203,8 @@ class MapScene(
 
         if (driving != wasDriving) {
             wasDriving = driving
+            // Hills are kept low while driving so roads read as flat; full height when browsing.
+            style.setTerrain(terrain("ns-dem") { exaggeration(if (driving) 0.3 else 1.15) })
             if (driving) {
                 savedCamera = currentCamera()
                 following = true
@@ -208,14 +218,16 @@ class MapScene(
         }
 
         if (vehicle != null) {
-            val moved = vehicle != lastVehicle || engine.heading != lastHeading
+            val live = engine.mode == Mode.NAVIGATING
+            val facing = if (live) engine.displayHeading else engine.heading
+            val moved = vehicle != lastVehicle || facing != lastHeading
             lastVehicle = vehicle
-            lastHeading = engine.heading
-            val simulated = engine.mode == Mode.SIMULATING
-            val bearing = if (moved) turnCamera.follow(engine.heading, if (simulated) 0.42 else 0.85)
+            lastHeading = facing
+            val simulated = !live && engine.mode == Mode.SIMULATING
+            val bearing = if (moved) turnCamera.follow(facing, if (live) 0.2 else 0.42)
             else turnCamera.bearing
             // The arrow stands facing the screen and points along the road, however the map is turned.
-            style.getLayerAs<SymbolLayer>("ns-vehicle")?.iconRotate(engine.heading)
+            style.getLayerAs<SymbolLayer>("ns-vehicle")?.iconRotate(facing)
             val now = SystemClock.uptimeMillis()
             // Let the opening swoop into 3D finish before following frame by frame.
             if (following && (entering || now >= settleUntil)) {
@@ -231,7 +243,7 @@ class MapScene(
                     entering = false
                     settleUntil = now + 700
                     ease(camera, 700)
-                } else if (simulated) {
+                } else if (simulated || live) {
                     map.setCamera(camera)
                 } else {
                     ease(camera, 450)

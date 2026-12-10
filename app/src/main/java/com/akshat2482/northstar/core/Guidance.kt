@@ -1,5 +1,7 @@
 package com.akshat2482.northstar.core
 
+import kotlin.math.abs
+
 /** Tracks progress along one route and which maneuver comes next. */
 class Guidance(val route: Route) {
     val metrics = RouteMetrics(route.points)
@@ -51,13 +53,20 @@ class Guidance(val route: Route) {
         while (stepIndex < route.steps.size - 1 && stepAlong[stepIndex] - progress < 15) stepIndex++
     }
 
-    /** Feeds a GPS fix. Returns true when two fixes in a row are off the route. */
-    fun update(location: LngLat, accuracy: Double): Boolean {
+    /**
+     * Feeds a GPS fix; [course] is the direction of travel, only when moving.
+     * Returns true once the driver has clearly left the route.
+     */
+    fun update(location: LngLat, accuracy: Double, course: Double? = null): Boolean {
         val match = metrics.match(location) ?: return false
-        onRoute = match.distance <= maxOf(45.0, accuracy * 1.5)
+        val far = match.distance > (accuracy * 1.5).coerceIn(35.0, 80.0)
+        // A wrong turn shows up in the direction of travel before the distance grows.
+        val angle = course?.let { abs(bearingDifference(it, metrics.poseAt(match.alongRoute).heading)) } ?: 0.0
+        val turnedAway = angle > 135 || (angle > 60 && match.distance > 18)
+        onRoute = !far && !turnedAway
         if (!onRoute) {
             offRouteFixes++
-            return offRouteFixes >= 2
+            return offRouteFixes >= if (far) 2 else 3
         }
         offRouteFixes = 0
         advanceTo(match.alongRoute)

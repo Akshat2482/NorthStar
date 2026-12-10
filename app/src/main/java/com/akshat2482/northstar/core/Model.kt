@@ -14,6 +14,7 @@ data class Route(
     val duration: Double,
     val steps: List<Step>,
     val trafficAware: Boolean = false,
+    val signals: List<LngLat> = emptyList(),
 )
 
 fun formatDistance(meters: Double): String {

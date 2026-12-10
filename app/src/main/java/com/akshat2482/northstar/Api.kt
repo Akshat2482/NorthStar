@@ -31,12 +31,14 @@ object Api {
         }
     }
 
-    fun routes(origin: LngLat, destination: LngLat): List<Route> {
+    /** [course] makes a reroute start the way the car is already heading, not with a U-turn. */
+    fun routes(origin: LngLat, destination: LngLat, course: Double? = null): List<Route> {
         val traffic = trafficAvailable
         val base = if (traffic) "https://api.mapbox.com/directions/v5/mapbox/driving-traffic"
         else "https://router.project-osrm.org/route/v1/driving"
         var url = "$base/${origin.lng},${origin.lat};${destination.lng},${destination.lat}" +
             "?overview=full&geometries=geojson&steps=true&alternatives=true"
+        if (course != null) url += "&bearings=${course.toInt().coerceIn(0, 359)},60;"
         if (traffic) url += "&access_token=" + BuildConfig.MAPBOX_TOKEN
         val body = JSONObject(get(url, "Route service"))
         val list = body.optJSONArray("routes")
@@ -69,8 +71,18 @@ object Api {
                 )
             },
             traffic,
+            signals(steps),
         )
     }
+
+    /** Traffic lights the route passes through (reported by Mapbox, not by OSRM). */
+    private fun signals(steps: JSONArray): List<LngLat> =
+        (0 until steps.length()).flatMap { i ->
+            val intersections = steps.getJSONObject(i).optJSONArray("intersections") ?: JSONArray()
+            (0 until intersections.length()).map { intersections.getJSONObject(it) }
+                .filter { it.optBoolean("traffic_signal") }
+                .map { point(it.getJSONArray("location")) }
+        }.distinct()
 
     private fun get(url: String, service: String): String {
         val connection = URL(url).openConnection() as HttpURLConnection

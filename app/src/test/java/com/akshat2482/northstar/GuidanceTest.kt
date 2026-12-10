@@ -45,6 +45,21 @@ class GuidanceTest {
         assertFalse(guidance.onRoute)
     }
 
+    @Test fun reroutesSoonAfterAWrongTurn() {
+        val guidance = Guidance(route)
+        // Heading north, 22 m up a side street, while the route here runs east.
+        val side = LngLat(0.0005, 0.0002)
+        assertFalse(guidance.update(side, 5.0, 0.0))
+        assertFalse(guidance.update(side, 5.0, 0.0))
+        assertTrue(guidance.update(side, 5.0, 0.0))
+    }
+
+    @Test fun doesNotRerouteWhileFollowingTheRoad() {
+        val guidance = Guidance(route)
+        repeat(5) { assertFalse(guidance.update(LngLat(0.0005, 0.0002), 5.0, 90.0)) }
+        assertTrue(guidance.onRoute)
+    }
+
     @Test fun cameraTurnsLikeThePage() {
         val camera = TurnCamera()
         assertEquals(0.0, camera.follow(1.5, 0.42), 0.001)

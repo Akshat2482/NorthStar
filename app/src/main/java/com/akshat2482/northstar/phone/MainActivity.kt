@@ -71,6 +71,8 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
     private lateinit var tiltButton: FrameLayout
     private lateinit var toast: TextView
     private lateinit var recenterButton: TextView
+    private lateinit var speedCard: View
+    private lateinit var speedText: TextView
 
     private val wide: Boolean get() = resources.configuration.screenWidthDp >= 760
     private var collapsed = false
@@ -199,6 +201,23 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
         shell.addView(buildControls(), frame(width = -2, gravity = Gravity.END or Gravity.TOP, top = 13, right = 13))
         guidanceCard = buildGuidance()
         shell.addView(guidanceCard, frame(gravity = Gravity.TOP, left = if (wide) 400 else 13, top = 13, right = 67))
+
+        speedText = label("0", 28f, mono = true, bold = true).apply { gravity = Gravity.CENTER }
+        speedCard = column(
+            speedText,
+            label("MPH", 9f, Palette.MUTED, mono = true, spacing = 0.12f).apply {
+                gravity = Gravity.CENTER
+                layoutParams = linear(height = -2, top = 3)
+            },
+        ).apply {
+            background = box(Palette.SURFACE, Palette.BORDER, 8)
+            pad(this, 6, 8)
+            gravity = Gravity.CENTER_HORIZONTAL
+            elevation = dp(6).toFloat()
+            visibility = View.GONE
+        }
+        // Top left, just under the turn card.
+        shell.addView(speedCard, frame(78, -2, Gravity.TOP or Gravity.START, left = if (wide) 400 else 13, top = 88))
 
         planButton = row(
             IconView(this, Icons.PLAN, Palette.TEXT, 16).apply { layoutParams = linear(18, 18) },
@@ -631,6 +650,11 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
             voiceIcon.tint(if (engine.voiceEnabled) Palette.color("#bec3c8") else Palette.color("#555a60"))
             progressText?.text = "${formatDistance(guidance.remainingMeters)} remaining"
             progressBar?.progress = if (guidance.metrics.total > 0) (1000 * guidance.progress / guidance.metrics.total).toInt() else 0
+        }
+        speedCard.visibility = if (engine.driving) View.VISIBLE else View.GONE
+        if (engine.driving) {
+            val mph = Math.round(engine.currentSpeed * 2.23694).toString()
+            if (speedText.text != mph) speedText.text = mph
         }
         scene?.render()
         recenterButton.visibility =
