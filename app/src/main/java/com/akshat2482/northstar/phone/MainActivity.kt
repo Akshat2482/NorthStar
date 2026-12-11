@@ -752,7 +752,7 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
             voiceIcon.tint(if (engine.voiceEnabled) Palette.color("#bec3c8") else Palette.color("#555a60"))
             // Lane arrows appear when the turn is close and the map has lane data for it.
             // The card is only a fallback for when the lanes can't be shown on the map itself.
-            val onMap = engine.showLanes && engine.hasLaneUse
+            val onMap = false // the map style draws the lanes but not which one to take, so the card stays
             val lanes = if (guidance.distanceToNext <= 600 && !onMap) step?.lanes.orEmpty() else emptyList()
             laneStrip.set(lanes)
             val shift = if (lanes.isEmpty()) 0f else dp(50).toFloat()

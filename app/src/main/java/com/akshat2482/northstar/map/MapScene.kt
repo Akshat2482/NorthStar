@@ -47,9 +47,9 @@ import com.mapbox.maps.extension.style.terrain.generated.terrain
 import com.mapbox.maps.plugin.animation.MapAnimationOptions.Companion.mapAnimationOptions
 import com.mapbox.maps.plugin.animation.easeTo
 
-const val STYLE_URL = "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json"
+const val STYLE_URL = "mapbox://styles/mapbox/standard"
 private const val DEM_URL = "mapbox://mapbox.mapbox-terrain-dem-v1"
-private const val JUNCTION_ZOOM = 19.9
+private const val JUNCTION_ZOOM = 19.2
 
 fun LngLat.toPoint(): Point = Point.fromLngLat(lng, lat)
 fun Point.toLngLat() = LngLat(longitude(), latitude())
@@ -108,6 +108,12 @@ class MapScene(
 
     init {
         style.setProjection(projection(ProjectionName.GLOBE))
+        // Mapbox Standard draws real lane lines, turn arrows and stop lines where it has HD road data.
+        fun config(name: String, value: com.mapbox.bindgen.Value) = style.setStyleImportConfigProperty("basemap", name, value)
+        config("showHdRoads", com.mapbox.bindgen.Value.valueOf(true))
+        config("lightPreset", com.mapbox.bindgen.Value.valueOf("night"))
+        config("showPointOfInterestLabels", com.mapbox.bindgen.Value.valueOf(false))
+        config("showTransitLabels", com.mapbox.bindgen.Value.valueOf(false))
         style.addImage("ns-origin", Markers.origin(density))
         style.addImage("ns-destination", Markers.destination(density))
         style.addImage("ns-location", Markers.location(density))
@@ -115,7 +121,7 @@ class MapScene(
         style.addImage("ns-signal", Markers.signal(density))
         sources.values.forEach { style.addSource(it) }
         addTerrain()
-        addBuildings()
+        style.addSource(vectorSource("ns-streets") { url("mapbox://mapbox.mapbox-streets-v8") })
         addLaneLines()
         // Other routes you could take, in light cyan; the chosen route is drawn over them.
         line("ns-alt-casing", "ns-alternatives", "#0b1626", 9.0, 0.85)
@@ -130,6 +136,8 @@ class MapScene(
             lineCap(LineCap.ROUND)
             lineJoin(LineJoin.ROUND)
         })
+        // The light-blue turn path goes over the route line.
+        style.moveStyleLayer("ns-lane-use", com.mapbox.maps.LayerPosition(null, null, null))
         addTrafficLights()
         symbol("ns-origin")
         symbol("ns-location")
@@ -186,12 +194,6 @@ class MapScene(
         style.addSource(rasterDemSource("ns-dem") { url(DEM_URL); tileSize(512) })
         style.addSource(rasterDemSource("ns-hill-dem") { url(DEM_URL); tileSize(512) })
         style.setTerrain(terrain("ns-dem") { exaggeration(1.15) })
-        style.addLayer(hillshadeLayer("ns-hillshade", "ns-hill-dem") {
-            hillshadeExaggeration(0.28)
-            hillshadeShadowColor("#090b0e")
-            hillshadeHighlightColor("#7e8993")
-            hillshadeAccentColor("#293038")
-        })
     }
 
     private fun addBuildings() {
@@ -222,10 +224,10 @@ class MapScene(
         // The lanes to be in for the next turn, as wide as a real lane at every zoom.
         style.addLayer(lineLayer("ns-lane-use", "ns-lane-use") {
             minZoom(15.5)
-            lineColor("#7cc4ff")
-            lineOpacity(0.7)
-            lineWidth(Expression.fromRaw("""["interpolate", ["exponential", 2], ["zoom"], 14, 1, 22, 256]"""))
-            lineCap(LineCap.BUTT)
+            lineColor("#8fd0ff")
+            lineOpacity(0.95)
+            lineWidth(9.0)
+            lineCap(LineCap.ROUND)
             lineJoin(LineJoin.ROUND)
         })
         style.addLayer(lineLayer("ns-lane-edge", "ns-lanes") {
@@ -372,20 +374,14 @@ class MapScene(
         val laneKey = engine.junctionVersion * 2 + if (engine.showLanes) 1 else 0
         if (laneKey != drawnLanes) {
             drawnLanes = laneKey
-            setLaneLines(if (engine.showLanes) engine.junctionLines else emptyList())
             setLines("ns-lane-use", if (engine.showLanes) engine.junctionUse else emptyList())
-            sources.getValue("ns-lane-surface").featureCollection(FeatureCollection.fromFeatures(
-                (if (engine.showLanes) engine.junctionSurface else emptyList()).filter { it.size > 3 }.map { ring ->
-                    Feature.fromGeometry(com.mapbox.geojson.Polygon.fromLngLats(listOf(ring.map { Point.fromLngLat(it.lng, it.lat) })))
-                }))
-            setLaneArrows(if (engine.showLanes) engine.junctionArrows else emptyList())
         }
 
         if (screenHeight == 0) hostView?.height?.takeIf { it > 0 }?.let { screenHeight = it }
         val vehicle = engine.vehicle
         setPoint("ns-vehicle", vehicle)
         // In the lane view the route is drawn as the lane carpet instead of a line down the road's middle.
-        val hideRoute = engine.nearJunction && engine.hasLaneUse
+        val hideRoute = false
         listOf("ns-route-casing", "ns-route-active").forEach { id ->
             style.getLayerAs<LineLayer>(id)?.lineOpacity(if (hideRoute) 0.0 else if (id == "ns-route-casing") 0.9 else 0.98)
         }

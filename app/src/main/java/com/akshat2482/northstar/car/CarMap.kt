@@ -149,7 +149,7 @@ class CarMap(
         )
         // The lane card is the backup for when the map can't draw the lanes itself.
         val guidance = NavEngine.guidance
-        val onMap = NavEngine.showLanes && NavEngine.hasLaneUse
+        val onMap = false
         lanes?.show(
             if (NavEngine.driving && guidance != null && guidance.distanceToNext <= 600 && !onMap)
                 guidance.nextStep?.lanes.orEmpty() else emptyList(),

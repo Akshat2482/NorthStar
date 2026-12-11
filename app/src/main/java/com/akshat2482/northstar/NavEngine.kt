@@ -124,51 +124,29 @@ object NavEngine {
 
     /** Close to a junction that has lane data: the map zooms in for a lane-level view. */
     val nearJunction: Boolean
-        get() = driving && junctionLines.isNotEmpty() && (guidance?.distanceToNext ?: Double.MAX_VALUE) < 170
+        get() = driving && junctionUse.isNotEmpty() && (guidance?.distanceToNext ?: Double.MAX_VALUE) < 170
 
     /** The lane lines are drawn from here until the junction is passed. */
     val showLanes: Boolean
-        get() = driving && junctionLines.isNotEmpty() && (guidance?.distanceToNext ?: Double.MAX_VALUE) < 450
+        get() = driving && junctionUse.isNotEmpty() && (guidance?.distanceToNext ?: Double.MAX_VALUE) < 450
 
+    /** At a turn with lane data, marks the path through it in light blue; the map style draws the lanes themselves. */
     private fun updateJunction() {
         val current = guidance ?: return
-        if (current.stepIndex != junctionStep && junctionRoads.isNotEmpty()) {
-            junctionRoads = emptyList()
+        if (current.stepIndex != junctionStep && junctionUse.isNotEmpty()) {
             junctionUse = emptyList()
-            junctionArrows = emptyList()
-            junctionLines = emptyList()
-            junctionSurface = emptyList()
             junctionVersion++
         }
         val step = current.nextStep ?: return
         if (current.stepIndex == junctionStep || current.distanceToNext > 1500 || step.maneuver.type == "arrive") return
-        val index = current.stepIndex
-        junctionStep = index
-        val at = step.maneuver.location
-        laneStatus = "LANES: LOADING"
-        network.execute {
-            val result = runCatching { Api.roadsNear(at, 140.0) }
-            val roads = result.getOrNull()
-            main.post {
-                if (junctionStep != index) return@post
-                if (!roads.isNullOrEmpty()) {
-                    laneOverlay(current, step, roads)
-                    junctionRoads = roads
-                    if (junctionLines.isEmpty()) {
-                        // Road data arrived but had no usable lane count here: say so and keep the strip card.
-                        laneStatus = "LANES: ${roads.size} ROADS · NO OSM LANE COUNT"
-                    } else
-                    laneStatus = "LANES: ${roads.size} ROADS · ${junctionLines.size} LINES · ${junctionUse.size} TO USE · ${junctionArrows.size} ARROWS"
-                    junctionVersion++
-                    changed()
-                } else {
-                    laneStatus = "LANES: " + (result.exceptionOrNull()?.message?.take(40)?.uppercase() ?: "NO ROAD DATA")
-                    // Try again shortly while the turn is still ahead.
-                    main.postDelayed({ if (junctionStep == index) junctionStep = -1 }, 10000)
-                    changed()
-                }
-            }
-        }
+        junctionStep = current.stepIndex
+        junctionShift = 0.0
+        if (step.lanes.isEmpty()) { laneStatus = "LANES: NONE FOR THIS TURN"; return }
+        val end = current.progress + current.distanceToNext
+        junctionUse = listOf(current.metrics.slice(maxOf(0.0, end - 100), end + 60))
+        laneStatus = "LANES: ${step.lanes.size} (MAPBOX HD ROADS)"
+        junctionVersion++
+        changed()
     }
 
     /** Lines along the lanes to use for [step], matched to the road they are on. */
@@ -249,7 +227,7 @@ object NavEngine {
         junctionStep = -1
         junctionShift = 0.0
         laneStatus = ""
-        if (junctionRoads.isNotEmpty()) { junctionRoads = emptyList(); junctionUse = emptyList(); junctionArrows = emptyList(); junctionLines = emptyList(); junctionSurface = emptyList(); junctionVersion++ }
+        if (junctionRoads.isNotEmpty() || junctionUse.isNotEmpty()) { junctionRoads = emptyList(); junctionUse = emptyList(); junctionArrows = emptyList(); junctionLines = emptyList(); junctionSurface = emptyList(); junctionVersion++ }
     }
     private var gpsHeadingAt = 0L
     private var glideProgress = 0.0
