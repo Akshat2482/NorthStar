@@ -829,7 +829,7 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
 
     /** Tells the map which part of the screen the panel covers. */
     private fun loadDefaultStyle() {
-        map.loadStyle(STYLE_URL) { style ->
+        mapView.mapboxMap.loadStyle(STYLE_URL) { style ->
             status.text = "MAP ONLINE"
             splash?.ready()
             scene = MapScene(resources.displayMetrics.density, map, style, if (wide) 55.0 else 45.0, host = mapView)
@@ -849,10 +849,10 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
         val spot = NavEngine.route?.steps
             ?.firstOrNull { it.maneuver.type != "depart" && it.maneuver.type != "arrive" }?.maneuver?.location
             ?: NavEngine.mapCenter
-        map.loadStyle("mapbox://styles/mapbox/standard") { style ->
+        mapView.mapboxMap.loadStyle("mapbox://styles/mapbox/standard") { style ->
             style.setStyleImportConfigProperty("basemap", "showHdRoads", com.mapbox.bindgen.Value.valueOf(true))
             style.setStyleImportConfigProperty("basemap", "lightPreset", com.mapbox.bindgen.Value.valueOf("night"))
-            map.setCamera(CameraOptions.Builder().center(spot.toPoint()).zoom(18.5).pitch(60.0).build())
+            mapView.mapboxMap.setCamera(CameraOptions.Builder().center(spot.toPoint()).zoom(18.5).pitch(60.0).build())
             status.text = "HD ROADS TEST · TAP TO EXIT"
         }
     }
