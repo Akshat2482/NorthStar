@@ -84,7 +84,7 @@ class CarMap(
         val map = view.mapboxMap
         map.setCamera(CameraOptions.Builder().center(NavEngine.origin.toPoint()).zoom(15.0).pitch(45.0).build())
         map.loadStyle(STYLE_URL) { style ->
-            scene = MapScene(screen.context.resources.displayMetrics.density, map, style, driveZoom = 17.5).also {
+            scene = MapScene(screen.context.resources.displayMetrics.density, map, style, driveZoom = 17.5, host = view).also {
                 it.screenHeight = height
                 applyPadding(it)
                 it.render()

@@ -145,7 +145,7 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
         map.loadStyle(STYLE_URL) { style ->
             status.text = "MAP ONLINE"
             splash?.ready()
-            scene = MapScene(resources.displayMetrics.density, map, style, if (wide) 55.0 else 45.0)
+            scene = MapScene(resources.displayMetrics.density, map, style, if (wide) 55.0 else 45.0, host = mapView)
             updatePadding()
             scene?.render()
         }

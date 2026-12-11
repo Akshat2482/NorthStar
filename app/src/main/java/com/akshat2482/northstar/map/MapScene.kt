@@ -24,6 +24,7 @@ import com.mapbox.maps.extension.style.layers.addLayer
 import com.mapbox.maps.extension.style.layers.generated.SymbolLayer
 import com.mapbox.maps.extension.style.layers.generated.fillExtrusionLayer
 import com.mapbox.maps.extension.style.layers.generated.hillshadeLayer
+import com.mapbox.maps.extension.style.layers.generated.LineLayer
 import com.mapbox.maps.extension.style.layers.generated.lineLayer
 import com.mapbox.maps.extension.style.layers.generated.symbolLayer
 import com.mapbox.maps.extension.style.layers.getLayerAs
@@ -59,7 +60,26 @@ class MapScene(
     private val style: Style,
     private val drivePitch: Double = 55.0,
     private val driveZoom: Double = 18.0,
+    host: android.view.View? = null,
 ) {
+    /** The red arrow is drawn as a view over the map so nothing in the 3D scene can hide it. */
+    private val arrowView: android.widget.ImageView? = host?.let { view ->
+        val bitmap = Markers.vehicle(density)
+        android.widget.ImageView(view.context).apply {
+            setImageBitmap(bitmap)
+            layoutParams = android.widget.FrameLayout.LayoutParams(bitmap.width, bitmap.height)
+            visibility = android.view.View.GONE
+            isClickable = false
+            val parent = view.parent as android.view.ViewGroup
+            parent.addView(this, parent.indexOfChild(view) + 1)
+        }
+    }
+    private var arrowAt: LngLat? = null
+    private var arrowTurn = 0.0
+    private var hostLeft = host?.left ?: 0
+    private var hostTop = host?.top ?: 0
+    private val hostView = host
+
     /** Screen area covered by panels or car chrome: left, top, right, bottom in pixels. */
     var padding = intArrayOf(0, 0, 0, 0)
     var following = true
@@ -117,7 +137,20 @@ class MapScene(
         style.getLayerAs<SymbolLayer>("ns-vehicle")?.apply {
             iconRotationAlignment(IconRotationAlignment.VIEWPORT)
             iconPitchAlignment(IconPitchAlignment.VIEWPORT)
+            if (arrowView != null) visibility(com.mapbox.maps.extension.style.layers.properties.generated.Visibility.NONE)
         }
+        if (arrowView != null) map.subscribeCameraChanged { placeArrow() }
+    }
+
+    private fun placeArrow() {
+        val view = arrowView ?: return
+        val at = arrowAt
+        if (at == null) { view.visibility = android.view.View.GONE; return }
+        val pixel = map.pixelForCoordinate(at.toPoint())
+        view.translationX = (hostView?.left ?: 0) + pixel.x.toFloat() - view.width / 2f
+        view.translationY = (hostView?.top ?: 0) + pixel.y.toFloat() - view.height / 2f
+        view.rotation = arrowTurn.toFloat()
+        view.visibility = android.view.View.VISIBLE
     }
 
     private fun addTerrain() {
@@ -305,6 +338,11 @@ class MapScene(
 
         val vehicle = engine.vehicle
         setPoint("ns-vehicle", vehicle)
+        // In the lane view the route is drawn as the lane carpet instead of a line down the road's middle.
+        val hideRoute = engine.nearJunction && engine.hasLaneUse
+        listOf("ns-route-casing", "ns-route-active").forEach { id ->
+            style.getLayerAs<LineLayer>(id)?.lineOpacity(if (hideRoute) 0.0 else if (id == "ns-route-casing") 0.9 else 0.98)
+        }
         setPoint("ns-location", if (driving) null else engine.location)
         setPoint("ns-origin", if (driving || engine.route == null) null else engine.route?.points?.firstOrNull())
 
@@ -324,6 +362,7 @@ class MapScene(
             }
         }
 
+        if (vehicle == null) { arrowAt = null; placeArrow() }
         if (vehicle != null) {
             val live = engine.mode == Mode.NAVIGATING
             val facing = if (live) engine.displayHeading else engine.heading
@@ -337,6 +376,9 @@ class MapScene(
             // The arrow stands facing the screen; turn it by how far the road is from straight up.
             val shownBearing = if (following && !entering && now >= settleUntil) bearing else map.cameraState.bearing
             style.getLayerAs<SymbolLayer>("ns-vehicle")?.iconRotate(normalizeBearing(facing - shownBearing))
+            val shift = engine.laneShiftNow
+            arrowAt = if (shift != 0.0) offsetPoint(vehicle, engine.heading + 90.0, shift) else vehicle
+            arrowTurn = normalizeBearing(facing - shownBearing)
             // Let the opening swoop into 3D finish before following frame by frame.
             if (following && (entering || now >= settleUntil)) {
                 val camera = CameraOptions.Builder()
@@ -363,6 +405,7 @@ class MapScene(
             centeredOnFix = true
             move(engine.location!!, 15.0, 0.0, 0.0, 900)
         }
+        placeArrow()
     }
 
     /** True for the flat, top-down map; false for the tilted 3D drive view. */

@@ -101,9 +101,19 @@ object LaneGeometry {
         lanes.withIndex().filter { it.value.valid }.map { (i, _) -> offset(approach, laneShift(i, lanes.size, oneway)) }
 
     /** How far lane [index] (counted from the left) sits to the right of the route line. */
-    private fun laneShift(index: Int, count: Int, oneway: Boolean): Double =
+    fun laneShift(index: Int, count: Int, oneway: Boolean): Double =
         // One-way roads are drawn centred on the route line; two-way lanes start at the centre line.
         if (oneway) (index - (count - 1) / 2.0) * LANE_WIDTH else (index + 0.5) * LANE_WIDTH
+
+    /**
+     * The lane carpet to follow through a turn: along the lane on the approach ([approach], offset by
+     * [shifts]), across the corner, and onto the exit road ([exit], offset by [exitShift]).
+     */
+    fun carpet(approach: List<LngLat>, exit: List<LngLat>, shift: Double, exitShift: Double): List<LngLat> {
+        val a = offset(approach, shift)
+        if (exit.size < 2) return a
+        return a + offset(exit, exitShift)
+    }
 
     /** The turn arrow painted in each lane, [at] metres along the route, just before the junction. */
     fun arrows(metrics: RouteMetrics, at: Double, lanes: List<Lane>, oneway: Boolean): List<LaneArrow> {

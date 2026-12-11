@@ -106,6 +106,18 @@ object NavEngine {
     /** The turn arrows painted in each lane before the junction. */
     var junctionArrows: List<LaneArrow> = emptyList(); private set
     val hasLaneUse: Boolean get() = junctionUse.isNotEmpty()
+    /** How far right of the road's centre line the lane to use sits, in metres. */
+    private var junctionShift = 0.0
+
+    /** Sideways nudge for the arrow so it sits in the lane to use on the way to the turn. */
+    val laneShiftNow: Double
+        get() {
+            if (!hasLaneUse) return 0.0
+            val d = guidance?.distanceToNext ?: return 0.0
+            val rampIn = ((150.0 - d) / 40.0).coerceIn(0.0, 1.0) // slide over between 150 and 110 m out
+            val rampOut = (d / 60.0).coerceIn(0.0, 1.0)          // slide back toward the turn
+            return junctionShift * minOf(rampIn, rampOut)
+        }
     private var junctionStep = -1
 
     /** Close to a junction that has lane data: the map zooms in for a lane-level view. */
@@ -161,6 +173,7 @@ object NavEngine {
         junctionUse = emptyList()
         junctionArrows = emptyList()
         junctionLines = emptyList()
+        junctionShift = 0.0
         val metrics = current.metrics
         val end = current.progress + current.distanceToNext
         val before = metrics.poseAt(end - 40)
@@ -174,7 +187,17 @@ object NavEngine {
             val approach = metrics.slice(maxOf(0.0, end - 150), end - 9)
             lines += LaneGeometry.lines(road.copy(points = approach))
             if (step.lanes.isNotEmpty()) {
-                junctionUse = LaneGeometry.usableLanes(metrics.slice(maxOf(0.0, end - 130), end + 6), step.lanes, road.oneway)
+                val approachPart = metrics.slice(maxOf(0.0, end - 130), end - 2)
+                val exitPart = metrics.slice(end + 2, end + 45)
+                val right = step.maneuver.modifier?.contains("right") == true
+                val exitShift = if (exit != null && !exit.oneway) {
+                    if (right) (exit.forward - 0.5) * LANE_WIDTH else 0.5 * LANE_WIDTH
+                } else 0.0
+                val valid = step.lanes.withIndex().filter { it.value.valid }.map { it.index }
+                junctionUse = valid.map { i ->
+                    LaneGeometry.carpet(approachPart, exitPart, LaneGeometry.laneShift(i, step.lanes.size, road.oneway), exitShift)
+                }
+                junctionShift = valid.map { LaneGeometry.laneShift(it, step.lanes.size, road.oneway) }.average()
                 junctionArrows = LaneGeometry.arrows(metrics, end - 22, step.lanes, road.oneway)
             }
         }
@@ -186,6 +209,7 @@ object NavEngine {
 
     private fun clearJunction() {
         junctionStep = -1
+        junctionShift = 0.0
         laneStatus = ""
         if (junctionRoads.isNotEmpty()) { junctionRoads = emptyList(); junctionUse = emptyList(); junctionArrows = emptyList(); junctionLines = emptyList(); junctionVersion++ }
     }
