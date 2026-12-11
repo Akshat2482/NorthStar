@@ -105,6 +105,8 @@ object NavEngine {
     var junctionLines: List<LaneLine> = emptyList(); private set
     /** The turn arrows painted in each lane before the junction. */
     var junctionArrows: List<LaneArrow> = emptyList(); private set
+    /** Paved road surface (closed rings) under the lane lines, so the junction looks like a real road. */
+    var junctionSurface: List<List<LngLat>> = emptyList(); private set
     val hasLaneUse: Boolean get() = junctionUse.isNotEmpty()
     /** How far right of the road's centre line the lane to use sits, in metres. */
     private var junctionShift = 0.0
@@ -135,6 +137,7 @@ object NavEngine {
             junctionUse = emptyList()
             junctionArrows = emptyList()
             junctionLines = emptyList()
+            junctionSurface = emptyList()
             junctionVersion++
         }
         val step = current.nextStep ?: return
@@ -173,6 +176,7 @@ object NavEngine {
         junctionUse = emptyList()
         junctionArrows = emptyList()
         junctionLines = emptyList()
+        junctionSurface = emptyList()
         junctionShift = 0.0
         val metrics = current.metrics
         val end = current.progress + current.distanceToNext
@@ -205,13 +209,25 @@ object NavEngine {
             lines += LaneGeometry.lines(exit.copy(points = metrics.slice(end + 9, end + 90)))
         }
         junctionLines = lines.filter { it.points.size > 1 }
+        val surfaces = ArrayList<List<LngLat>>()
+        val corners = ArrayList<LngLat>()
+        if (road != null && road.counted) {
+            val ring = LaneGeometry.surface(road.copy(points = metrics.slice(maxOf(0.0, end - 150), end - 2)))
+            if (ring.isNotEmpty()) { surfaces += ring; corners += ring[ring.size / 2 - 1]; corners += ring[ring.size / 2] }
+        }
+        if (exit != null && exit.counted) {
+            val ring = LaneGeometry.surface(exit.copy(points = metrics.slice(end + 2, end + 90)))
+            if (ring.isNotEmpty()) { surfaces += ring; corners += ring[0]; corners += ring[ring.size - 2] }
+        }
+        if (corners.size == 4) LaneGeometry.hull(corners).takeIf { it.isNotEmpty() }?.let { surfaces += it }
+        junctionSurface = surfaces
     }
 
     private fun clearJunction() {
         junctionStep = -1
         junctionShift = 0.0
         laneStatus = ""
-        if (junctionRoads.isNotEmpty()) { junctionRoads = emptyList(); junctionUse = emptyList(); junctionArrows = emptyList(); junctionLines = emptyList(); junctionVersion++ }
+        if (junctionRoads.isNotEmpty()) { junctionRoads = emptyList(); junctionUse = emptyList(); junctionArrows = emptyList(); junctionLines = emptyList(); junctionSurface = emptyList(); junctionVersion++ }
     }
     private var gpsHeadingAt = 0L
     private var glideProgress = 0.0

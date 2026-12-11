@@ -82,6 +82,31 @@ object LaneGeometry {
         return out
     }
 
+    /** The outline of the road's paved width as a closed ring, for painting the surface. */
+    fun surface(road: RoadWay): List<LngLat> {
+        if (road.points.size < 2) return emptyList()
+        val left: Double
+        val right: Double
+        if (road.oneway) { left = -road.forward * LANE_WIDTH / 2; right = road.forward * LANE_WIDTH / 2 }
+        else { left = -road.backward * LANE_WIDTH; right = road.forward * LANE_WIDTH }
+        val l = offset(road.points, left)
+        val r = offset(road.points, right)
+        return l + r.reversed() + l.first()
+    }
+
+    /** Convex outline of [points]; used to fill the square of road where two roads meet. */
+    fun hull(points: List<LngLat>): List<LngLat> {
+        if (points.size < 3) return emptyList()
+        val sorted = points.sortedWith(compareBy({ it.lng }, { it.lat }))
+        fun cross(o: LngLat, a: LngLat, b: LngLat) = (a.lng - o.lng) * (b.lat - o.lat) - (a.lat - o.lat) * (b.lng - o.lng)
+        val lower = ArrayList<LngLat>()
+        for (p in sorted) { while (lower.size >= 2 && cross(lower[lower.size - 2], lower.last(), p) <= 0) lower.removeAt(lower.size - 1); lower.add(p) }
+        val upper = ArrayList<LngLat>()
+        for (p in sorted.reversed()) { while (upper.size >= 2 && cross(upper[upper.size - 2], upper.last(), p) <= 0) upper.removeAt(upper.size - 1); upper.add(p) }
+        val ring = lower.dropLast(1) + upper.dropLast(1)
+        return if (ring.size >= 3) ring + ring.first() else emptyList()
+    }
+
     /** The road the route is on at [point], heading [heading]; null when none is close enough. */
     fun roadAt(point: LngLat, heading: Double, roads: List<RoadWay>): RoadWay? =
         roads.mapNotNull { road ->

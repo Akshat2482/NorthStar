@@ -25,6 +25,7 @@ import com.mapbox.maps.extension.style.layers.generated.SymbolLayer
 import com.mapbox.maps.extension.style.layers.generated.fillExtrusionLayer
 import com.mapbox.maps.extension.style.layers.generated.hillshadeLayer
 import com.mapbox.maps.extension.style.layers.generated.LineLayer
+import com.mapbox.maps.extension.style.layers.generated.fillLayer
 import com.mapbox.maps.extension.style.layers.generated.lineLayer
 import com.mapbox.maps.extension.style.layers.generated.symbolLayer
 import com.mapbox.maps.extension.style.layers.getLayerAs
@@ -102,7 +103,7 @@ class MapScene(
     private var centeredOnFix = false
 
     private val sources: Map<String, GeoJsonSource> =
-        listOf("ns-alternatives", "ns-route", "ns-origin", "ns-destination", "ns-location", "ns-vehicle", "ns-route-signals", "ns-lanes", "ns-lane-use", "ns-lane-arrows")
+        listOf("ns-alternatives", "ns-route", "ns-origin", "ns-destination", "ns-location", "ns-vehicle", "ns-route-signals", "ns-lanes", "ns-lane-use", "ns-lane-arrows", "ns-lane-surface")
             .associateWith { geoJsonSource(it) }
 
     init {
@@ -184,6 +185,12 @@ class MapScene(
         fun kind(name: String) = Expression.fromRaw("""["==", ["get", "kind"], "$name"]""")
         fun width(base: Double) = Expression.fromRaw(
             """["interpolate", ["linear"], ["zoom"], 15, ${base * 0.4}, 18, ${base}, 21, ${base * 2.2}]""")
+        // Paved road surface under every lane marking, like the road in a lane-guidance view.
+        style.addLayer(fillLayer("ns-lane-surface", "ns-lane-surface") {
+            minZoom(15.5)
+            fillColor("#2a2f36")
+            fillOpacity(0.97)
+        })
         // The lanes to be in for the next turn, as wide as a real lane at every zoom.
         style.addLayer(lineLayer("ns-lane-use", "ns-lane-use") {
             minZoom(15.5)
@@ -333,6 +340,10 @@ class MapScene(
             drawnLanes = laneKey
             setLaneLines(if (engine.showLanes) engine.junctionLines else emptyList())
             setLines("ns-lane-use", if (engine.showLanes) engine.junctionUse else emptyList())
+            sources.getValue("ns-lane-surface").featureCollection(FeatureCollection.fromFeatures(
+                (if (engine.showLanes) engine.junctionSurface else emptyList()).filter { it.size > 3 }.map { ring ->
+                    Feature.fromGeometry(com.mapbox.geojson.Polygon.fromLngLats(listOf(ring.map { Point.fromLngLat(it.lng, it.lat) })))
+                }))
             setLaneArrows(if (engine.showLanes) engine.junctionArrows else emptyList())
         }
 
