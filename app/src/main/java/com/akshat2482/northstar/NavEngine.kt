@@ -101,6 +101,9 @@ object NavEngine {
     var laneStatus = ""; private set
     /** One line along each lane the route can use for the next turn, when lane data allows. */
     var junctionUse: List<List<LngLat>> = emptyList(); private set
+    /** Where along the route the light-blue turn path starts and ends, in metres. */
+    var junctionFrom = 0.0; private set
+    var junctionTo = 0.0; private set
     /** Lane lines along the road you arrive on and the road you turn onto, and nothing else. */
     var junctionLines: List<LaneLine> = emptyList(); private set
     /** The turn arrows painted in each lane before the junction. */
@@ -124,7 +127,7 @@ object NavEngine {
 
     /** Close to a junction that has lane data: the map zooms in for a lane-level view. */
     val nearJunction: Boolean
-        get() = driving && junctionUse.isNotEmpty() && (guidance?.distanceToNext ?: Double.MAX_VALUE) < 170
+        get() = driving && junctionUse.isNotEmpty() && (guidance?.distanceToNext ?: Double.MAX_VALUE) < maxOf(170.0, currentSpeed * 8)
 
     /** The lane lines are drawn from here until the junction is passed. */
     val showLanes: Boolean
@@ -143,7 +146,9 @@ object NavEngine {
         junctionShift = 0.0
         if (step.lanes.isEmpty()) { laneStatus = "LANES: NONE FOR THIS TURN"; return }
         val end = current.progress + current.distanceToNext
-        junctionUse = listOf(current.metrics.slice(maxOf(0.0, end - 100), end + 60))
+        junctionFrom = maxOf(0.0, end - 100)
+        junctionTo = end + 60
+        junctionUse = listOf(current.metrics.slice(junctionFrom, junctionTo))
         laneStatus = "LANES: ${step.lanes.size} (MAPBOX HD ROADS)"
         junctionVersion++
         changed()
@@ -397,7 +402,9 @@ object NavEngine {
             val fraction = ((System.currentTimeMillis() - simulationStart).toDouble() / simulationLength).coerceIn(0.0, 1.0)
             current.advanceTo(current.metrics.total * fraction)
             updateJunction()
-            heading = current.metrics.poseAt(current.progress).heading
+            // Ease the heading so the arrow and camera swing round corners gently.
+            val aim = current.metrics.poseAt(current.progress + 5).heading
+            heading = normalizeBearing(heading + bearingDifference(aim, heading) * 0.12)
             if (fraction >= 1.0) {
                 stop()
                 message("Preview complete.")

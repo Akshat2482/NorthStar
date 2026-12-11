@@ -50,6 +50,7 @@ import com.mapbox.maps.plugin.animation.easeTo
 const val STYLE_URL = "mapbox://styles/mapbox/standard"
 private const val DEM_URL = "mapbox://mapbox.mapbox-terrain-dem-v1"
 private const val JUNCTION_ZOOM = 19.2
+private const val USE_OVERLAY_ARROW = false
 
 fun LngLat.toPoint(): Point = Point.fromLngLat(lng, lat)
 fun Point.toLngLat() = LngLat(longitude(), latitude())
@@ -64,7 +65,7 @@ class MapScene(
     host: android.view.View? = null,
 ) {
     /** The red arrow is drawn as a view over the map so nothing in the 3D scene can hide it. */
-    private val arrowView: android.widget.ImageView? = host?.let { view ->
+    private val arrowView: android.widget.ImageView? = if (!USE_OVERLAY_ARROW) null else host?.let { view ->
         val bitmap = Markers.vehicle(density)
         android.widget.ImageView(view.context).apply {
             setImageBitmap(bitmap)
@@ -97,13 +98,14 @@ class MapScene(
     private var settleUntil = 0L
     private var wasDriving = false
     private var drawnLanes = -1
+    private var drawnLaneProgress = -1.0
     private var junctionBlend = 0.0 // 0 normal driving view, 1 close lane-level view
     private var junctionOffset = 0.0 // zoom added by the junction view this frame
     private var savedCamera: CameraOptions? = null
     private var centeredOnFix = false
 
     private val sources: Map<String, GeoJsonSource> =
-        listOf("ns-alternatives", "ns-route", "ns-origin", "ns-destination", "ns-location", "ns-vehicle", "ns-route-signals", "ns-lanes", "ns-lane-use", "ns-lane-arrows", "ns-lane-surface")
+        listOf("ns-alternatives", "ns-route", "ns-origin", "ns-destination", "ns-location", "ns-vehicle", "ns-route-signals", "ns-lanes", "ns-lane-use", "ns-lane-arrows", "ns-lane-surface", "ns-arrow")
             .associateWith { geoJsonSource(it) }
 
     init {
@@ -133,6 +135,7 @@ class MapScene(
                 "moderate", "#f5c518", "heavy", "#e53935", "severe", "#e53935", "#2f8cff"]"""))
             lineWidth(5.0)
             lineOpacity(0.98)
+            lineEmissiveStrength(1.0)
             lineCap(LineCap.ROUND)
             lineJoin(LineJoin.ROUND)
         })
@@ -146,14 +149,42 @@ class MapScene(
         style.getLayerAs<SymbolLayer>("ns-vehicle")?.apply {
             iconRotationAlignment(IconRotationAlignment.VIEWPORT)
             iconPitchAlignment(IconPitchAlignment.VIEWPORT)
-            if (arrowView != null) visibility(com.mapbox.maps.extension.style.layers.properties.generated.Visibility.NONE)
+            visibility(com.mapbox.maps.extension.style.layers.properties.generated.Visibility.NONE)
         }
+        // The red arrow is a small 3D shape standing on the road, so it sits in the scene like a car.
+        style.addLayer(fillExtrusionLayer("ns-arrow3d", "ns-arrow") {
+            fillExtrusionColor("#e82127")
+            fillExtrusionHeight(Expression.fromRaw("""["get", "h"]"""))
+            fillExtrusionBase(0.0)
+            fillExtrusionOpacity(1.0)
+            fillExtrusionEmissiveStrength(1.0)
+            fillExtrusionVerticalGradient(true)
+        })
         if (arrowView != null) map.subscribeCameraChanged { placeArrow() }
     }
 
     private var arrowCentered = false
     private var arrowShift = 0.0
     private var arrowRoad = 0.0
+
+    /** Draws the arrow as a flat chevron with a little height, on the ground at [at] pointing along [heading]. */
+    private fun setArrowShape(at: LngLat, heading: Double) {
+        val mpp = 78271.517 * kotlin.math.cos(Math.toRadians(at.lat)) / Math.pow(2.0, map.cameraState.zoom)
+        val length = maxOf(5.5, 38.0 * density * mpp)
+        val theta = Math.toRadians(heading)
+        val fx = kotlin.math.sin(theta); val fy = kotlin.math.cos(theta)   // forward, east/north
+        val rx = kotlin.math.cos(theta); val ry = -kotlin.math.sin(theta)  // right
+        val lngScale = 111320.0 * maxOf(0.01, kotlin.math.cos(Math.toRadians(at.lat)))
+        fun pt(across: Double, along: Double): Point {
+            val east = (rx * across + fx * along) * length
+            val north = (ry * across + fy * along) * length
+            return Point.fromLngLat(at.lng + east / lngScale, at.lat + north / 111320.0)
+        }
+        val ring = listOf(pt(0.0, 0.5), pt(0.36, -0.5), pt(0.0, -0.22), pt(-0.36, -0.5), pt(0.0, 0.5))
+        val feature = Feature.fromGeometry(com.mapbox.geojson.Polygon.fromLngLats(listOf(ring)))
+        feature.addNumberProperty("h", minOf(length * 0.22, 4.0))
+        sources.getValue("ns-arrow").featureCollection(FeatureCollection.fromFeatures(listOf(feature)))
+    }
 
     /** Removes the arrow overlay when this scene is replaced. */
     fun dispose() {
@@ -227,6 +258,7 @@ class MapScene(
             lineColor("#8fd0ff")
             lineOpacity(0.95)
             lineWidth(9.0)
+            lineEmissiveStrength(1.0)
             lineCap(LineCap.ROUND)
             lineJoin(LineJoin.ROUND)
         })
@@ -306,6 +338,7 @@ class MapScene(
             lineColor(color)
             lineWidth(width)
             lineOpacity(opacity)
+            lineEmissiveStrength(1.0)
             lineCap(LineCap.ROUND)
             lineJoin(LineJoin.ROUND)
         })
@@ -314,6 +347,7 @@ class MapScene(
     private fun symbol(id: String, anchor: IconAnchor = IconAnchor.CENTER) {
         style.addLayer(symbolLayer(id, id) {
             iconImage(id)
+            iconEmissiveStrength(1.0)
             iconAnchor(anchor)
             iconAllowOverlap(true)
             iconIgnorePlacement(true)
@@ -364,17 +398,28 @@ class MapScene(
                 engine.route?.signals.orEmpty().map { Feature.fromGeometry(it.toPoint()) }))
         }
         val guidance = engine.guidance
-        if (driving && guidance != null && guidance.progress - drawnProgress >= 4) {
+        // Close in, redraw every metre so no path is left behind the arrow; far out, every few metres.
+        val step = if (map.cameraState.zoom > 17.0) 0.6 else 4.0
+        if (driving && guidance != null && guidance.progress - drawnProgress >= step) {
             drawnProgress = guidance.progress
-            val ahead = guidance.metrics.remainingFrom(guidance.progress)
+            val ahead = if (map.cameraState.zoom > 17.0)
+                guidance.metrics.slice(guidance.progress, minOf(guidance.metrics.total, guidance.progress + 2500.0))
+            else guidance.metrics.remainingFrom(guidance.progress)
             val skipped = (guidance.pose.segmentEnd - 1).coerceAtLeast(0)
             setRoute(ahead, guidance.route.congestion.drop(skipped))
         }
 
         val laneKey = engine.junctionVersion * 2 + if (engine.showLanes) 1 else 0
-        if (laneKey != drawnLanes) {
+        if (engine.showLanes && guidance != null) {
+            if (laneKey != drawnLanes || guidance.progress - drawnLaneProgress >= 0.6) {
+                drawnLanes = laneKey
+                drawnLaneProgress = guidance.progress
+                val from = maxOf(guidance.progress, engine.junctionFrom)
+                setLines("ns-lane-use", listOf(guidance.metrics.slice(from, engine.junctionTo)))
+            }
+        } else if (laneKey != drawnLanes) {
             drawnLanes = laneKey
-            setLines("ns-lane-use", if (engine.showLanes) engine.junctionUse else emptyList())
+            setLines("ns-lane-use", emptyList())
         }
 
         if (screenHeight == 0) hostView?.height?.takeIf { it > 0 }?.let { screenHeight = it }
@@ -404,7 +449,7 @@ class MapScene(
             }
         }
 
-        if (vehicle == null) { arrowAt = null; placeArrow() }
+        if (vehicle == null) { arrowAt = null; placeArrow(); sources.getValue("ns-arrow").featureCollection(FeatureCollection.fromFeatures(emptyList<Feature>())) }
         if (vehicle != null) {
             val live = engine.mode == Mode.NAVIGATING
             val facing = if (live) engine.displayHeading else engine.heading
@@ -412,7 +457,7 @@ class MapScene(
             lastVehicle = vehicle
             lastHeading = facing
             val simulated = !live && engine.mode == Mode.SIMULATING
-            val bearing = if (moved) turnCamera.follow(facing, if (live) 0.2 else 0.42)
+            val bearing = if (moved) turnCamera.follow(facing, if (live) 0.07 else 0.1)
             else turnCamera.bearing
             val now = SystemClock.uptimeMillis()
             // The arrow stands facing the screen; turn it by how far the road is from straight up.
@@ -420,6 +465,7 @@ class MapScene(
             style.getLayerAs<SymbolLayer>("ns-vehicle")?.iconRotate(normalizeBearing(facing - shownBearing))
             val shift = engine.laneShiftNow
             arrowAt = if (shift != 0.0) offsetPoint(vehicle, engine.heading + 90.0, shift) else vehicle
+            setArrowShape(vehicle, facing)
             arrowShift = shift
             arrowRoad = engine.heading
             arrowCentered = following && !entering && now >= settleUntil
@@ -464,13 +510,32 @@ class MapScene(
     }
 
     /** Eases toward a close view near junctions, then back out, without fighting pinch-zoom. */
+    private var driveBase = -1.0
+    private var userZoom = 0.0
+    private var zoomSet = -1.0
+
     private fun driveZoomNow(entering: Boolean): Double {
-        if (entering) { junctionBlend = 0.0; junctionOffset = 0.0; return driveZoom }
-        val step = if (NavEngine.nearJunction) 0.05 else -0.04
+        if (entering) {
+            junctionBlend = 0.0; junctionOffset = 0.0
+            driveBase = driveZoom; userZoom = 0.0; zoomSet = driveZoom
+            return driveZoom
+        }
+        // Zoom buttons move the camera away from what was last set; keep that as the driver's own change.
+        if (zoomSet > 0) {
+            val moved = map.cameraState.zoom - zoomSet
+            if (kotlin.math.abs(moved) > 0.02) userZoom += moved
+        }
+        // Zoom out as speed rises: close on streets, wide on the highway.
+        val mph = NavEngine.currentSpeed * 2.237
+        val target = driveZoom - 1.8 * ((mph - 25.0) / 40.0).coerceIn(0.0, 1.0)
+        driveBase += (target - driveBase) * 0.03
+        // Lane-level zoom only for the last stretch before a junction or exit.
+        val step = if (NavEngine.nearJunction) 0.03 else -0.025
         junctionBlend = (junctionBlend + step).coerceIn(0.0, 1.0)
-        val chosen = (map.cameraState.zoom - junctionOffset).coerceAtLeast(driveZoom)
-        junctionOffset = junctionBlend * (JUNCTION_ZOOM - chosen).coerceAtLeast(0.0)
-        return chosen + junctionOffset
+        val base = driveBase + userZoom
+        junctionOffset = junctionBlend * (JUNCTION_ZOOM - base).coerceAtLeast(0.0)
+        zoomSet = base + junctionOffset
+        return zoomSet
     }
 
     private fun insets(extra: Double = 0.0) = EdgeInsets(
