@@ -149,3 +149,22 @@ class LaneHighlightTest {
         assertEquals(0.001, part[1].lng, 1e-9)
     }
 }
+
+class LaneArrowTest {
+    private val east = RouteMetrics(listOf(LngLat(0.0, 0.0), LngLat(0.002, 0.0)))
+
+    @Test fun paintsAnArrowInEveryLaneThatHasOne() {
+        val lanes = listOf(
+            Lane(listOf("left"), true, "left"),
+            Lane(listOf("straight", "right"), false, null),
+            Lane(listOf("none"), false, null),
+        )
+        val arrows = LaneGeometry.arrows(east, 100.0, lanes, true)
+        assertEquals(2, arrows.size)
+        assertEquals(90.0, arrows[0].heading, 0.1)
+        assertEquals("lane-left-on", arrows[0].image)
+        assertEquals("lane-straight+right-off", arrows[1].image)
+        // The left lane of an eastbound one-way road is the northern one.
+        assertTrue(arrows[0].point.lat > arrows[1].point.lat)
+    }
+}

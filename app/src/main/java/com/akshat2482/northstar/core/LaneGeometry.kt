@@ -24,6 +24,11 @@ data class RoadWay(
 /** One painted line: an [edge] of the road, a [divider] between lanes, or the [center] line. */
 data class LaneLine(val points: List<LngLat>, val kind: String)
 
+/** A painted turn arrow in one lane; [on] when that lane can be used for the route's turn. */
+data class LaneArrow(val point: LngLat, val heading: Double, val indications: List<String>, val on: Boolean) {
+    val image: String get() = "lane-" + indications.joinToString("+") + if (on) "-on" else "-off"
+}
+
 object LaneGeometry {
     /** Moves a line sideways: positive [meters] is to the right of the direction it runs. */
     fun offset(points: List<LngLat>, meters: Double): List<LngLat> {
@@ -93,11 +98,25 @@ object LaneGeometry {
      * offset sideways from [approach], the route's own line on the road.
      */
     fun usableLanes(approach: List<LngLat>, lanes: List<Lane>, oneway: Boolean): List<List<LngLat>> =
-        lanes.withIndex().filter { it.value.valid }.map { (i, _) ->
-            // One-way roads are drawn centred on the route line; two-way lanes start at the centre line.
-            val shift = if (oneway) (i - (lanes.size - 1) / 2.0) * LANE_WIDTH else (i + 0.5) * LANE_WIDTH
-            offset(approach, shift)
+        lanes.withIndex().filter { it.value.valid }.map { (i, _) -> offset(approach, laneShift(i, lanes.size, oneway)) }
+
+    /** How far lane [index] (counted from the left) sits to the right of the route line. */
+    private fun laneShift(index: Int, count: Int, oneway: Boolean): Double =
+        // One-way roads are drawn centred on the route line; two-way lanes start at the centre line.
+        if (oneway) (index - (count - 1) / 2.0) * LANE_WIDTH else (index + 0.5) * LANE_WIDTH
+
+    /** The turn arrow painted in each lane, [at] metres along the route, just before the junction. */
+    fun arrows(metrics: RouteMetrics, at: Double, lanes: List<Lane>, oneway: Boolean): List<LaneArrow> {
+        val before = metrics.poseAt(at - 2).point
+        val after = metrics.poseAt(at + 2).point
+        val heading = metrics.poseAt(at).heading
+        return lanes.mapIndexedNotNull { i, lane ->
+            val marks = lane.indications.filter { it != "none" }
+            if (marks.isEmpty()) return@mapIndexedNotNull null
+            val moved = offset(listOf(before, after), laneShift(i, lanes.size, oneway))
+            LaneArrow(LngLat((moved[0].lng + moved[1].lng) / 2, (moved[0].lat + moved[1].lat) / 2), heading, marks, lane.valid)
         }
+    }
 
     fun lines(roads: List<RoadWay>): List<LaneLine> = roads.flatMap { lines(it) }
 

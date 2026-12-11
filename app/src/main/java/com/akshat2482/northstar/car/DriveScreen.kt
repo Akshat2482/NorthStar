@@ -118,15 +118,20 @@ class DriveScreen(context: CarContext, private val carMap: CarMap) : Screen(cont
             NavEngine.toggleVoice()
             onMessage(if (NavEngine.voiceEnabled) "Voice on" else "Voice muted")
         })
-        actions.addAction(mapButton(R.drawable.ic_tilt) {
-            carMap.scene?.let { it.adjust(tilt = if (it.tilted) 0.0 else 60.0) }
-        })
 
+        // Two round buttons: back to the driving view, and 2D / 3D (it shows the view you would switch to).
+        val flat = carMap.scene?.flat == true
         val mapActions = ActionStrip.Builder()
-            .addAction(Action.PAN)
-            .addAction(mapButton(R.drawable.ic_plus) { carMap.scene?.zoomBy(1.0) })
-            .addAction(mapButton(R.drawable.ic_minus) { carMap.scene?.zoomBy(-1.0) })
             .addAction(mapButton(R.drawable.ic_locate) { carMap.scene?.recenter() })
+            .addAction(
+                Action.Builder().setIcon(carContext.textIcon(if (flat) "3D" else "2D")).setOnClickListener {
+                    carMap.scene?.let {
+                        it.flat = !it.flat
+                        if (!NavEngine.driving) it.adjust(tilt = if (it.flat) 0.0 else 60.0)
+                    }
+                    invalidate()
+                }.build(),
+            )
 
         val builder = NavigationTemplate.Builder()
             .setBackgroundColor(CarColor.createCustom(0xFF15181C.toInt(), 0xFF101317.toInt()))

@@ -3,6 +3,7 @@ package com.akshat2482.northstar.map
 import android.os.SystemClock
 import com.akshat2482.northstar.Mode
 import com.akshat2482.northstar.NavEngine
+import com.akshat2482.northstar.core.LaneArrow
 import com.akshat2482.northstar.core.LaneGeometry
 import com.akshat2482.northstar.core.LaneLine
 import com.akshat2482.northstar.core.LngLat
@@ -81,7 +82,7 @@ class MapScene(
     private var centeredOnFix = false
 
     private val sources: Map<String, GeoJsonSource> =
-        listOf("ns-alternatives", "ns-route", "ns-origin", "ns-destination", "ns-location", "ns-vehicle", "ns-route-signals", "ns-lanes", "ns-lane-use")
+        listOf("ns-alternatives", "ns-route", "ns-origin", "ns-destination", "ns-location", "ns-vehicle", "ns-route-signals", "ns-lanes", "ns-lane-use", "ns-lane-arrows")
             .associateWith { geoJsonSource(it) }
 
     init {
@@ -95,7 +96,9 @@ class MapScene(
         addTerrain()
         addBuildings()
         addLaneLines()
-        line("ns-alternatives", "ns-alternatives", "#89919a", 3.0, 0.55)
+        // Other routes you could take, in light cyan; the chosen route is drawn over them.
+        line("ns-alt-casing", "ns-alternatives", "#0b1626", 9.0, 0.85)
+        line("ns-alternatives", "ns-alternatives", "#6fe3ff", 5.0, 0.95)
         line("ns-route-casing", "ns-route", "#0b1626", 10.0, 0.9)
         // Your route is coloured by traffic: blue is clear, yellow is slow, red is heavy.
         style.addLayer(lineLayer("ns-route-active", "ns-route") {
@@ -164,12 +167,37 @@ class MapScene(
         style.addLayer(lineLayer("ns-lane-divider", "ns-lanes") {
             filter(kind("divider")); minZoom(15.5)
             lineColor("#f1f3f5"); lineWidth(width(1.4)); lineOpacity(0.8)
-            lineDasharray(listOf(3.0, 3.0))
+        })
+        // Turn arrows painted in each lane, sized to a real lane at every zoom.
+        style.addLayer(symbolLayer("ns-lane-arrows", "ns-lane-arrows") {
+            minZoom(16.0)
+            iconImage(Expression.fromRaw("""["get", "image"]"""))
+            iconRotate(Expression.fromRaw("""["get", "heading"]"""))
+            iconRotationAlignment(IconRotationAlignment.MAP)
+            iconPitchAlignment(IconPitchAlignment.MAP)
+            iconAllowOverlap(true)
+            iconIgnorePlacement(true)
+            iconSize(Expression.fromRaw("""["interpolate", ["exponential", 2], ["zoom"], 16, 0.055, 22, 3.5]"""))
         })
         style.addLayer(lineLayer("ns-lane-center", "ns-lanes") {
             filter(kind("center")); minZoom(15.5)
             lineColor("#f5c518"); lineWidth(width(1.4)); lineOpacity(0.85)
         })
+    }
+
+    private val arrowImages = HashSet<String>()
+
+    private fun setLaneArrows(arrows: List<LaneArrow>) {
+        val features = arrows.map { arrow ->
+            if (arrowImages.add(arrow.image)) {
+                style.addImage(arrow.image, Markers.laneArrow(arrow.indications, arrow.on))
+            }
+            Feature.fromGeometry(arrow.point.toPoint()).also {
+                it.addStringProperty("image", arrow.image)
+                it.addNumberProperty("heading", arrow.heading)
+            }
+        }
+        sources.getValue("ns-lane-arrows").featureCollection(FeatureCollection.fromFeatures(features))
     }
 
     private fun setLaneLines(lines: List<LaneLine>) {
@@ -272,6 +300,7 @@ class MapScene(
             drawnLanes = laneKey
             setLaneLines(if (engine.showLanes) LaneGeometry.lines(engine.junctionRoads) else emptyList())
             setLines("ns-lane-use", if (engine.showLanes) engine.junctionUse else emptyList())
+            setLaneArrows(if (engine.showLanes) engine.junctionArrows else emptyList())
         }
 
         val vehicle = engine.vehicle
@@ -314,7 +343,7 @@ class MapScene(
                     .center((if (screenHeight > 0) vehicle else offsetPoint(vehicle, bearing, 65.0)).toPoint())
                     .zoom(driveZoomNow(entering))
                     .bearing(bearing)
-                    .pitch(drivePitch)
+                    .pitch(pitchNow(entering))
                     .padding(driveInsets())
                     .build()
                 // Preview jumps every frame; live GPS eases between fixes.
@@ -334,6 +363,16 @@ class MapScene(
             centeredOnFix = true
             move(engine.location!!, 15.0, 0.0, 0.0, 900)
         }
+    }
+
+    /** True for the flat, top-down map; false for the tilted 3D drive view. */
+    var flat = false
+    private var shownPitch = -1.0
+
+    private fun pitchNow(entering: Boolean): Double {
+        val target = if (flat) 0.0 else drivePitch
+        shownPitch = if (entering || shownPitch < 0) target else shownPitch + (target - shownPitch).coerceIn(-4.0, 4.0)
+        return shownPitch
     }
 
     /** Eases toward a close view near junctions, then back out, without fighting pinch-zoom. */

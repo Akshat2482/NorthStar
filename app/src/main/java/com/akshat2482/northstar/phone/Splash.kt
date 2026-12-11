@@ -75,7 +75,8 @@ class SplashView(context: Context) : View(context) {
         val scale = 3.4f * d
         val pulse = if (t > 1f) 0.55f + 0.45f * sin((t - 1f) * 3.2f) else 1f
         canvas.save()
-        canvas.translate(cx - 15 * scale, cy - 10.5f * scale)
+        // The skew pushes the bars left as they go down; this offset puts the visible shape in the middle.
+        canvas.translate(cx - 5 * scale, cy - 10.5f * scale)
         canvas.skew(-0.42f, 0f)
         floatArrayOf(10f, 19f, 14f).forEachIndexed { i, tall ->
             val p = ease(span(t, 0.25f + 0.13f * i, 0.55f))

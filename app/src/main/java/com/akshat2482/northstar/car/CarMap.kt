@@ -33,6 +33,7 @@ class CarMap(
     private var presentation: Presentation? = null
     private var mapView: MapView? = null
     private var speed: CarSpeed? = null
+    private var lanes: CarLanes? = null
     var scene: MapScene? = null; private set
 
     private var width = 0
@@ -69,12 +70,15 @@ class CarMap(
         val view = MapView(screen.context, MapInitOptions(screen.context, textureView = true, styleUri = null))
         view.setViewTreeLifecycleOwner(owner) // a Presentation has none of its own
         val speedCard = CarSpeed(screen.context)
+        val laneCard = CarLanes(screen.context)
         val layout = FrameLayout(screen.context).apply {
             addView(view, FrameLayout.LayoutParams(-1, -1))
-            addView(speedCard, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START))
+            addView(speedCard, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END))
+            addView(laneCard, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START))
         }
         screen.setContentView(layout)
         speed = speedCard
+        lanes = laneCard
         screen.show()
         view.onStart()
         val map = view.mapboxMap
@@ -95,15 +99,24 @@ class CarMap(
         scene?.let { applyPadding(it); it.render() }
     }
 
-    /** Keeps the speed card in the top left of the part of the screen the car UI leaves free. */
+    /** Keeps the speed in the top right and the lanes in the top left of the free part of the screen. */
     private fun placeSpeed() {
-        val card = speed ?: return
-        val margin = (12 * card.resources.displayMetrics.density).toInt()
-        (card.layoutParams as? FrameLayout.LayoutParams)?.let {
+        val speedCard = speed ?: return
+        val laneCard = lanes ?: return
+        val margin = (12 * speedCard.resources.displayMetrics.density).toInt()
+        val right = if (visible.isEmpty) margin else (width - visible.right).coerceAtLeast(0) + margin
+        (speedCard.layoutParams as? FrameLayout.LayoutParams)?.let {
+            if (it.rightMargin != right || it.topMargin != visible.top + margin) {
+                it.rightMargin = right
+                it.topMargin = visible.top + margin
+                speedCard.layoutParams = it
+            }
+        }
+        (laneCard.layoutParams as? FrameLayout.LayoutParams)?.let {
             if (it.leftMargin != visible.left + margin || it.topMargin != visible.top + margin) {
                 it.leftMargin = visible.left + margin
                 it.topMargin = visible.top + margin
-                card.layoutParams = it
+                laneCard.layoutParams = it
             }
         }
     }
@@ -134,6 +147,13 @@ class CarMap(
             if (NavEngine.driving) Math.round(NavEngine.currentSpeed * 2.23694).toInt() else null,
             NavEngine.speedLimit,
         )
+        // The lane card is the backup for when the map can't draw the lanes itself.
+        val guidance = NavEngine.guidance
+        val onMap = NavEngine.showLanes && NavEngine.hasLaneUse
+        lanes?.show(
+            if (NavEngine.driving && guidance != null && guidance.distanceToNext <= 600 && !onMap)
+                guidance.nextStep?.lanes.orEmpty() else emptyList(),
+        )
     }
 
     private fun release() {
@@ -144,6 +164,7 @@ class CarMap(
         }
         mapView = null
         speed = null
+        lanes = null
         presentation?.dismiss()
         presentation = null
         virtualDisplay?.release()

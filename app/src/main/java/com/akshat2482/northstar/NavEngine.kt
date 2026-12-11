@@ -96,8 +96,13 @@ object NavEngine {
     // Lane-level detail for the next junction or exit, loaded from OpenStreetMap ahead of time.
     var junctionRoads: List<RoadWay> = emptyList(); private set
     var junctionVersion = 0; private set
+
+    /** What the lane-level view is doing, shown in the footer while driving. */
+    var laneStatus = ""; private set
     /** One line along each lane the route can use for the next turn, when lane data allows. */
     var junctionUse: List<List<LngLat>> = emptyList(); private set
+    /** The turn arrows painted in each lane before the junction. */
+    var junctionArrows: List<LaneArrow> = emptyList(); private set
     val hasLaneUse: Boolean get() = junctionUse.isNotEmpty()
     private var junctionStep = -1
 
@@ -114,6 +119,7 @@ object NavEngine {
         if (current.stepIndex != junctionStep && junctionRoads.isNotEmpty()) {
             junctionRoads = emptyList()
             junctionUse = emptyList()
+            junctionArrows = emptyList()
             junctionVersion++
         }
         val step = current.nextStep ?: return
@@ -121,13 +127,22 @@ object NavEngine {
         val index = current.stepIndex
         junctionStep = index
         val at = step.maneuver.location
+        laneStatus = "LANES: LOADING"
         network.execute {
-            val roads = runCatching { Api.roadsNear(at, 140.0) }.getOrNull()
+            val result = runCatching { Api.roadsNear(at, 140.0) }
+            val roads = result.getOrNull()
             main.post {
-                if (junctionStep == index && !roads.isNullOrEmpty()) {
-                    junctionUse = usableLanes(current, step, roads)
+                if (junctionStep != index) return@post
+                if (!roads.isNullOrEmpty()) {
+                    laneOverlay(current, step, roads)
                     junctionRoads = roads
+                    laneStatus = "LANES: ${roads.size} ROADS" + if (junctionUse.isNotEmpty()) " · ${junctionUse.size} TO USE" else " · NO LANE MATCH"
                     junctionVersion++
+                    changed()
+                } else {
+                    laneStatus = "LANES: " + (result.exceptionOrNull()?.message?.take(40)?.uppercase() ?: "NO ROAD DATA")
+                    // Try again shortly while the turn is still ahead.
+                    main.postDelayed({ if (junctionStep == index) junctionStep = -1 }, 6000)
                     changed()
                 }
             }
@@ -135,19 +150,23 @@ object NavEngine {
     }
 
     /** Lines along the lanes to use for [step], matched to the road they are on. */
-    private fun usableLanes(current: Guidance, step: Step, roads: List<RoadWay>): List<List<LngLat>> {
-        if (step.lanes.none { it.valid }) return emptyList()
+    private fun laneOverlay(current: Guidance, step: Step, roads: List<RoadWay>) {
+        junctionUse = emptyList()
+        junctionArrows = emptyList()
+        if (step.lanes.isEmpty()) return
         val end = current.progress + current.distanceToNext
         val road = LaneGeometry.roadAt(
             current.metrics.poseAt(end - 40).point, current.metrics.poseAt(end - 40).heading, roads,
-        ) ?: return emptyList()
+        ) ?: return
         val approach = current.metrics.slice(maxOf(0.0, end - 130), end + 6)
-        return LaneGeometry.usableLanes(approach, step.lanes, road.oneway)
+        junctionUse = LaneGeometry.usableLanes(approach, step.lanes, road.oneway)
+        junctionArrows = LaneGeometry.arrows(current.metrics, end - 22, step.lanes, road.oneway)
     }
 
     private fun clearJunction() {
         junctionStep = -1
-        if (junctionRoads.isNotEmpty()) { junctionRoads = emptyList(); junctionUse = emptyList(); junctionVersion++ }
+        laneStatus = ""
+        if (junctionRoads.isNotEmpty()) { junctionRoads = emptyList(); junctionUse = emptyList(); junctionArrows = emptyList(); junctionVersion++ }
     }
     private var gpsHeadingAt = 0L
     private var glideProgress = 0.0

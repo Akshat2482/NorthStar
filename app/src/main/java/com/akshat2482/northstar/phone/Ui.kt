@@ -69,6 +69,55 @@ class IconView(context: Context, data: String, color: Int, private val size: Int
     }
 }
 
+private fun laneAngle(indication: String) = when (indication) {
+    "straight" -> 0f
+    "slight left" -> -40f
+    "slight right" -> 40f
+    "left" -> -90f
+    "right" -> 90f
+    "sharp left" -> -135f
+    "sharp right" -> 135f
+    else -> null
+}
+
+/** One lane arrow, as a stroked path in a box [h] tall centred on [cx]; [unit] is about 1dp. */
+fun laneArrowPath(mark: String, cx: Float, h: Float, unit: Float): Path {
+    val base = h * 0.88f
+    val bend = h * 0.52f
+    val reach = h * 0.4f
+    val path = Path()
+    val tipX: Float
+    val tipY: Float
+    val heading: Float // direction the arrowhead points, degrees clockwise from up
+    if (mark == "uturn") {
+        val side = 7 * unit
+        path.moveTo(cx + side, base); path.lineTo(cx + side, h * 0.3f); path.lineTo(cx - side, h * 0.3f)
+        path.lineTo(cx - side, h * 0.62f)
+        tipX = cx - side; tipY = h * 0.62f; heading = 180f
+    } else {
+        val a = laneAngle(mark)
+        if (a == null) { // "none": a plain straight lane
+            path.moveTo(cx, base); path.lineTo(cx, h * 0.2f)
+            tipX = cx; tipY = h * 0.2f; heading = 0f
+        } else {
+            val radians = Math.toRadians(a.toDouble())
+            val sx = Math.sin(radians).toFloat()
+            val sy = -Math.cos(radians).toFloat()
+            path.moveTo(cx, base); path.lineTo(cx, bend)
+            tipX = cx + sx * reach; tipY = bend + sy * reach
+            path.lineTo(tipX, tipY)
+            heading = a
+        }
+    }
+    val head = 5 * unit
+    for (turn in floatArrayOf(150f, -150f)) {
+        val radians = Math.toRadians((heading + turn).toDouble())
+        path.moveTo(tipX, tipY)
+        path.lineTo(tipX + Math.sin(radians).toFloat() * head, tipY - Math.cos(radians).toFloat() * head)
+    }
+    return path
+}
+
 /** Lane arrows for the approach to a turn: lanes you can use are bright, the others dim. */
 class LaneStrip(context: Context) : View(context) {
     private var lanes: List<Lane> = emptyList()
@@ -128,40 +177,7 @@ class LaneStrip(context: Context) : View(context) {
     }
 
     private fun drawArrow(canvas: Canvas, cx: Float, h: Float, mark: String) {
-        val base = h * 0.88f
-        val bend = h * 0.52f
-        val reach = h * 0.4f
-        val path = Path()
-        val tipX: Float
-        val tipY: Float
-        val heading: Float // direction the arrowhead points, degrees clockwise from up
-        if (mark == "uturn") {
-            val side = context.dp(7).toFloat()
-            path.moveTo(cx + side, base); path.lineTo(cx + side, h * 0.3f); path.lineTo(cx - side, h * 0.3f)
-            path.lineTo(cx - side, h * 0.62f)
-            tipX = cx - side; tipY = h * 0.62f; heading = 180f
-        } else {
-            val a = angle(mark)
-            if (a == null) { // "none": a plain straight lane
-                path.moveTo(cx, base); path.lineTo(cx, h * 0.2f)
-                tipX = cx; tipY = h * 0.2f; heading = 0f
-            } else {
-                val radians = Math.toRadians(a.toDouble())
-                val sx = Math.sin(radians).toFloat()
-                val sy = -Math.cos(radians).toFloat()
-                path.moveTo(cx, base); path.lineTo(cx, bend)
-                tipX = cx + sx * reach; tipY = bend + sy * reach
-                path.lineTo(tipX, tipY)
-                heading = a
-            }
-        }
-        val head = context.dp(5).toFloat()
-        for (turn in floatArrayOf(150f, -150f)) {
-            val radians = Math.toRadians((heading + turn).toDouble())
-            path.moveTo(tipX, tipY)
-            path.lineTo(tipX + Math.sin(radians).toFloat() * head, tipY - Math.cos(radians).toFloat() * head)
-        }
-        canvas.drawPath(path, paint)
+        canvas.drawPath(laneArrowPath(mark, cx, h, context.dp(1).toFloat()), paint)
     }
 }
 

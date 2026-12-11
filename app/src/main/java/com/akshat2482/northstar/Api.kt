@@ -117,7 +117,7 @@ object Api {
     private fun fetchRoads(server: String, center: LngLat, radius: Double): List<RoadWay> {
         val query = "[out:json][timeout:10];way(around:${radius.toInt()},${center.lat},${center.lng})" +
             "[highway~\"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|" +
-            "motorway_link|trunk_link|primary_link|secondary_link|tertiary_link)\$\"];out geom tags;"
+            "motorway_link|trunk_link|primary_link|secondary_link|tertiary_link)\$\"];out geom;"
         val body = JSONObject(get("$server?data=" + Uri.encode(query), "Road data", 7000))
         val elements = body.optJSONArray("elements") ?: return emptyList()
         return (0 until elements.length()).mapNotNull { i ->

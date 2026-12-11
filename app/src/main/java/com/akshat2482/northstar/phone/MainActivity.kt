@@ -89,6 +89,7 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
     private lateinit var carEta: TextView
     private lateinit var carSteps: LinearLayout
     private var carConnected = false
+    private var footerNote: TextView? = null
     private var splash: SplashView? = null
     private var carStepShown = -1
     private lateinit var limitText: TextView
@@ -384,7 +385,8 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
         val bar = row()
         if (wide) {
             bar.addView(View(this).apply { background = box(Palette.GREEN, radius = 3) }, linear(5, 5, right = 8))
-            bar.addView(label("NORTHSTAR · ROUTE PREVIEW", 8f, Palette.color("#757c83"), mono = true, spacing = 0.07f), linear(0, weight = 1f))
+            footerNote = label("NORTHSTAR · ROUTE PREVIEW", 8f, Palette.color("#757c83"), mono = true, spacing = 0.07f)
+            bar.addView(footerNote, linear(0, weight = 1f))
         }
         bar.addView(credits, linear(-2))
         bar.gravity = Gravity.CENTER
@@ -784,6 +786,10 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
             }
         } else {
             limitCard.visibility = View.GONE
+        }
+        footerNote?.let {
+            val note = if (engine.driving && engine.laneStatus.isNotEmpty()) "NORTHSTAR · ${engine.laneStatus}" else "NORTHSTAR · ROUTE PREVIEW"
+            if (it.text != note) it.text = note
         }
         val carMode = carConnected && engine.driving
         carOverlay.visibility = if (carMode) View.VISIBLE else View.GONE

@@ -14,6 +14,20 @@ import com.akshat2482.northstar.core.Step
 import com.akshat2482.northstar.core.maneuverLabel
 import java.util.TimeZone
 
+/** A white text label as a map-button icon, such as "2D" or "3D". */
+fun CarContext.textIcon(text: String): CarIcon {
+    val size = 96
+    val bitmap = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
+    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+        textSize = 46f
+        typeface = android.graphics.Typeface.DEFAULT_BOLD
+        textAlign = android.graphics.Paint.Align.CENTER
+    }
+    android.graphics.Canvas(bitmap).drawText(text, size / 2f, size / 2f - (paint.descent() + paint.ascent()) / 2, paint)
+    return CarIcon.Builder(IconCompat.createWithBitmap(bitmap)).build()
+}
+
 fun CarContext.icon(resource: Int): CarIcon = CarIcon.Builder(IconCompat.createWithResource(this, resource)).build()
 
 fun distance(meters: Double): Distance =

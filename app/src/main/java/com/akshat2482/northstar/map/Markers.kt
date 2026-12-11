@@ -7,6 +7,22 @@ import kotlin.math.sin
 
 /** Map markers drawn to match the web page's CSS and SVG. */
 object Markers {
+    /** A lane's painted turn arrow: white when the lane can be used for the turn, grey when not. */
+    fun laneArrow(indications: List<String>, on: Boolean): Bitmap {
+        val bitmap = Bitmap.createBitmap(48, 80, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 6f
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            color = if (on) android.graphics.Color.WHITE else android.graphics.Color.parseColor("#8d939a")
+        }
+        // Arrows for lanes with two uses are drawn on top of each other, as painted on real roads.
+        indications.forEach { canvas.drawPath(com.akshat2482.northstar.phone.laneArrowPath(it, 24f, 80f, 2.6f), paint) }
+        return bitmap
+    }
+
     private fun bitmap(width: Float, height: Float, scale: Float, draw: Canvas.() -> Unit): Bitmap {
         val result = Bitmap.createBitmap((width * scale).toInt(), (height * scale).toInt(), Bitmap.Config.ARGB_8888)
         Canvas(result).apply { scale(scale, scale); draw() }
