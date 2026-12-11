@@ -432,10 +432,7 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
         val from = endpoint(Palette.TEXT, "FROM", originLabel).apply { addView(locate, linear(30, 30)) }
         val endpoints = column(
             from.apply { layoutParams = linear(height = if (wide) 53 else 44) },
-            endpoint(Palette.RED, "DESTINATION", destinationLabel).apply {
-                layoutParams = linear(height = if (wide) 53 else 44)
-                setOnClickListener { focusSearch() }
-            },
+            endpoint(Palette.RED, "DESTINATION", destinationLabel).apply { layoutParams = linear(height = if (wide) 53 else 44) },
         )
         pad(endpoints, 17, 4)
 
@@ -907,16 +904,8 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
     private fun hideSearch() {
         resultsScroll.visibility = View.GONE
         search.clearFocus()
-    }
-
-    /** Puts the cursor in the search box and brings up the keyboard. */
-    private fun focusSearch() {
-        if (fullscreen) toggleFullscreen()
-        search.requestFocus()
-        search.setSelection(search.text.length)
-        search.selectAll()
-        val keyboard = getSystemService(android.view.inputmethod.InputMethodManager::class.java)
-        search.post { keyboard.showSoftInput(search, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT) }
+        getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+            .hideSoftInputFromWindow(search.windowToken, 0)
     }
 
     private fun locateMe() {
