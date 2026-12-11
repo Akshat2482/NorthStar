@@ -50,7 +50,7 @@ import com.mapbox.maps.plugin.animation.easeTo
 const val STYLE_URL = "mapbox://styles/mapbox/standard"
 private const val DEM_URL = "mapbox://mapbox.mapbox-terrain-dem-v1"
 private const val JUNCTION_ZOOM = 19.2
-private const val USE_OVERLAY_ARROW = false
+private const val USE_OVERLAY_ARROW = true
 
 fun LngLat.toPoint(): Point = Point.fromLngLat(lng, lat)
 fun Point.toLngLat() = LngLat(longitude(), latitude())
@@ -465,7 +465,6 @@ class MapScene(
             style.getLayerAs<SymbolLayer>("ns-vehicle")?.iconRotate(normalizeBearing(facing - shownBearing))
             val shift = engine.laneShiftNow
             arrowAt = if (shift != 0.0) offsetPoint(vehicle, engine.heading + 90.0, shift) else vehicle
-            setArrowShape(vehicle, facing)
             arrowShift = shift
             arrowRoad = engine.heading
             arrowCentered = following && !entering && now >= settleUntil
