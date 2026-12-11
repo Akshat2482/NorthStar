@@ -172,6 +172,21 @@ object NavEngine {
     }
 
     /** Lines along the lanes to use for [step], matched to the road they are on. */
+    /** One OpenStreetMap road turned to run the way the route does, with where the junction sits along it. */
+    private class Axis(val road: RoadWay, val metrics: RouteMetrics, val at: Double)
+
+    private fun axisOf(road: RoadWay, heading: Double, junction: LngLat): Axis? {
+        val first = RouteMetrics(road.points)
+        val match = first.match(junction) ?: return null
+        val along = first.poseAt(match.alongRoute).heading
+        val oriented = if (!road.oneway && kotlin.math.abs(bearingDifference(heading, along)) > 90)
+            road.copy(points = road.points.reversed(), forward = road.backward, backward = road.forward) else road
+        val metrics = RouteMetrics(oriented.points)
+        val at = metrics.match(junction)?.alongRoute ?: return null
+        return Axis(oriented, metrics, at)
+    }
+
+    /** Lane markings built on OpenStreetMap's own road lines, so they sit exactly on the roads of the map. */
     private fun laneOverlay(current: Guidance, step: Step, roads: List<RoadWay>) {
         junctionUse = emptyList()
         junctionArrows = emptyList()
@@ -182,44 +197,48 @@ object NavEngine {
         val end = current.progress + current.distanceToNext
         val before = metrics.poseAt(end - 40)
         val after = metrics.poseAt(end + 30)
-        val road = LaneGeometry.roadAt(before.point, before.heading, roads)
-        val exit = LaneGeometry.roadAt(after.point, after.heading, roads)
+        val junction = step.maneuver.location
+        val roadWay = LaneGeometry.roadAt(before.point, before.heading, roads)
+        val exitWay = LaneGeometry.roadAt(after.point, after.heading, roads)
+        val approach = roadWay?.takeIf { it.counted }?.let { axisOf(it, before.heading, junction) }
+        val exit = exitWay?.takeIf { it.counted }?.let { axisOf(it, after.heading, junction) }
         val lines = ArrayList<LaneLine>()
-        // Only the two roads of the turn, cut short of the junction itself: no cross streets, no clutter.
-        // Lane lines come from the OpenStreetMap lane count only; Mapbox lanes just pick which lane to use.
-        if (road != null && road.counted) {
+        if (approach != null) {
+            val a = approach.at
+            val m = approach.metrics
             // Dashed lane dividers far from the turn, solid once the turn is close.
-            val far = metrics.slice(maxOf(0.0, end - 150), end - 70)
-            val near = metrics.slice(maxOf(0.0, end - 70), end - 9)
-            lines += LaneGeometry.lines(road.copy(points = far)).map { if (it.kind == "divider") it.copy(kind = "dash") else it }
-            lines += LaneGeometry.lines(road.copy(points = near))
+            val far = m.slice(maxOf(0.0, a - 150), a - 70)
+            val near = m.slice(maxOf(0.0, a - 70), a - 9)
+            lines += LaneGeometry.lines(approach.road.copy(points = far)).map { if (it.kind == "divider") it.copy(kind = "dash") else it }
+            lines += LaneGeometry.lines(approach.road.copy(points = near))
             if (step.lanes.isNotEmpty()) {
-                val approachPart = metrics.slice(maxOf(0.0, end - 130), end - 2)
-                val exitPart = metrics.slice(end + 2, end + 70)
+                val approachPart = m.slice(maxOf(0.0, a - 130), a - 2)
+                val exitPart = exit?.let { it.metrics.slice(it.at + 2, it.at + 70) }.orEmpty()
                 val right = step.maneuver.modifier?.contains("right") == true
-                val exitShift = if (exit != null && !exit.oneway) {
-                    if (right) (exit.forward - 0.5) * LANE_WIDTH else 0.5 * LANE_WIDTH
+                val exitShift = if (exit != null && !exit.road.oneway) {
+                    if (right) (exit.road.forward - 0.5) * LANE_WIDTH else 0.5 * LANE_WIDTH
                 } else 0.0
                 val valid = step.lanes.withIndex().filter { it.value.valid }.map { it.index }
+                val oneway = approach.road.oneway
                 junctionUse = valid.map { i ->
-                    LaneGeometry.carpet(approachPart, exitPart, LaneGeometry.laneShift(i, step.lanes.size, road.oneway), exitShift)
+                    LaneGeometry.carpet(approachPart, exitPart, LaneGeometry.laneShift(i, step.lanes.size, oneway), exitShift)
                 }
-                junctionShift = valid.map { LaneGeometry.laneShift(it, step.lanes.size, road.oneway) }.average()
-                junctionArrows = LaneGeometry.arrows(metrics, end - 22, step.lanes, road.oneway)
+                junctionShift = valid.map { LaneGeometry.laneShift(it, step.lanes.size, oneway) }.average()
+                junctionArrows = LaneGeometry.arrows(m, maxOf(1.0, a - 22), step.lanes, oneway)
             }
         }
-        if (exit != null && exit.counted) {
-            lines += LaneGeometry.lines(exit.copy(points = metrics.slice(end + 9, end + 90)))
+        if (exit != null) {
+            lines += LaneGeometry.lines(exit.road.copy(points = exit.metrics.slice(exit.at + 9, exit.at + 90)))
         }
         junctionLines = lines.filter { it.points.size > 1 }
         val surfaces = ArrayList<List<LngLat>>()
         val corners = ArrayList<LngLat>()
-        if (road != null && road.counted) {
-            val ring = LaneGeometry.surface(road.copy(points = metrics.slice(maxOf(0.0, end - 150), end - 2)))
+        if (approach != null) {
+            val ring = LaneGeometry.surface(approach.road.copy(points = approach.metrics.slice(maxOf(0.0, approach.at - 150), approach.at - 2)))
             if (ring.isNotEmpty()) { surfaces += ring; corners += ring[ring.size / 2 - 1]; corners += ring[ring.size / 2] }
         }
-        if (exit != null && exit.counted) {
-            val ring = LaneGeometry.surface(exit.copy(points = metrics.slice(end + 2, end + 90)))
+        if (exit != null) {
+            val ring = LaneGeometry.surface(exit.road.copy(points = exit.metrics.slice(exit.at + 2, exit.at + 90)))
             if (ring.isNotEmpty()) { surfaces += ring; corners += ring[0]; corners += ring[ring.size - 2] }
         }
         if (corners.size == 4) LaneGeometry.hull(corners).takeIf { it.isNotEmpty() }?.let { surfaces += it }
