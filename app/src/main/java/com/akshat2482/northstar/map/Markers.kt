@@ -13,7 +13,7 @@ object Markers {
         val canvas = Canvas(bitmap)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 6f
+            strokeWidth = 8f
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
             color = if (on) android.graphics.Color.WHITE else android.graphics.Color.parseColor("#8d939a")

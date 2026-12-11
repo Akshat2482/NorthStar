@@ -170,14 +170,14 @@ class MapScene(
         })
         // Turn arrows painted in each lane, sized to a real lane at every zoom.
         style.addLayer(symbolLayer("ns-lane-arrows", "ns-lane-arrows") {
-            minZoom(16.0)
+            minZoom(15.5)
             iconImage(Expression.fromRaw("""["get", "image"]"""))
             iconRotate(Expression.fromRaw("""["get", "heading"]"""))
             iconRotationAlignment(IconRotationAlignment.MAP)
             iconPitchAlignment(IconPitchAlignment.MAP)
             iconAllowOverlap(true)
             iconIgnorePlacement(true)
-            iconSize(Expression.fromRaw("""["interpolate", ["exponential", 2], ["zoom"], 16, 0.055, 22, 3.5]"""))
+            iconSize(Expression.fromRaw("""["interpolate", ["exponential", 2], ["zoom"], 16, 0.09, 22, 5.8]"""))
         })
         style.addLayer(lineLayer("ns-lane-center", "ns-lanes") {
             filter(kind("center")); minZoom(15.5)
@@ -298,7 +298,7 @@ class MapScene(
         val laneKey = engine.junctionVersion * 2 + if (engine.showLanes) 1 else 0
         if (laneKey != drawnLanes) {
             drawnLanes = laneKey
-            setLaneLines(if (engine.showLanes) LaneGeometry.lines(engine.junctionRoads) else emptyList())
+            setLaneLines(if (engine.showLanes) engine.junctionLines else emptyList())
             setLines("ns-lane-use", if (engine.showLanes) engine.junctionUse else emptyList())
             setLaneArrows(if (engine.showLanes) engine.junctionArrows else emptyList())
         }
