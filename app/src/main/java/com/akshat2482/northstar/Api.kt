@@ -92,10 +92,13 @@ object Api {
         synchronized(roadCache) { roadCache[key] }?.let { return it }
         var failure: Exception? = null
         // Several independent servers run the same free service; try each until one answers.
-        for (server in OVERPASS_SERVERS) {
+        val order = synchronized(OVERPASS_SERVERS) { OVERPASS_SERVERS.toList() }
+        for (server in order) {
             try {
                 val roads = fetchRoads(server, center, radius)
                 synchronized(roadCache) { roadCache[key] = roads }
+                // Remember the server that worked and ask it first next time.
+                synchronized(OVERPASS_SERVERS) { OVERPASS_SERVERS.remove(server); OVERPASS_SERVERS.add(0, server) }
                 return roads
             } catch (e: Exception) {
                 failure = e
@@ -108,15 +111,18 @@ object Api {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<RoadWay>>) = size > 40
     }
 
-    private val OVERPASS_SERVERS = listOf(
+    private val OVERPASS_SERVERS = mutableListOf(
         "https://overpass-api.de/api/interpreter",
         "https://overpass.private.coffee/api/interpreter",
         "https://overpass.kumi.systems/api/interpreter",
+        "https://overpass.openstreetmap.fr/api/interpreter",
+        "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+        "https://overpass.osm.jp/api/interpreter",
     )
 
     private fun fetchRoads(server: String, center: LngLat, radius: Double): List<RoadWay> {
         val query = "[out:json][timeout:10];way(around:${radius.toInt()},${center.lat},${center.lng})" +
-            "[highway~\"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|" +
+            "[lanes][highway~\"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|" +
             "motorway_link|trunk_link|primary_link|secondary_link|tertiary_link)\$\"];out geom;"
         val text = get("$server?data=" + Uri.encode(query), "Road data", 7000).trim()
         // A busy server answers with an XML error page instead of JSON; treat that as a failure so the next server is tried.

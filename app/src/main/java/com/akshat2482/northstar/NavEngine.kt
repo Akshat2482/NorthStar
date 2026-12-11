@@ -149,7 +149,7 @@ object NavEngine {
                 } else {
                     laneStatus = "LANES: " + (result.exceptionOrNull()?.message?.take(40)?.uppercase() ?: "NO ROAD DATA")
                     // Try again shortly while the turn is still ahead.
-                    main.postDelayed({ if (junctionStep == index) junctionStep = -1 }, 6000)
+                    main.postDelayed({ if (junctionStep == index) junctionStep = -1 }, 10000)
                     changed()
                 }
             }
