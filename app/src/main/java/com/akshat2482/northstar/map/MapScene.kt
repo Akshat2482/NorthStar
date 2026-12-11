@@ -147,6 +147,11 @@ class MapScene(
     private var arrowShift = 0.0
     private var arrowRoad = 0.0
 
+    /** Removes the arrow overlay when this scene is replaced. */
+    fun dispose() {
+        arrowView?.let { (it.parent as? android.view.ViewGroup)?.removeView(it) }
+    }
+
     private fun placeArrow() {
         val view = arrowView ?: return
         val host = hostView ?: return
