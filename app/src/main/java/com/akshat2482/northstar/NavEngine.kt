@@ -188,11 +188,14 @@ object NavEngine {
         // Only the two roads of the turn, cut short of the junction itself: no cross streets, no clutter.
         // Lane lines come from the OpenStreetMap lane count only; Mapbox lanes just pick which lane to use.
         if (road != null && road.counted) {
-            val approach = metrics.slice(maxOf(0.0, end - 150), end - 9)
-            lines += LaneGeometry.lines(road.copy(points = approach))
+            // Dashed lane dividers far from the turn, solid once the turn is close.
+            val far = metrics.slice(maxOf(0.0, end - 150), end - 70)
+            val near = metrics.slice(maxOf(0.0, end - 70), end - 9)
+            lines += LaneGeometry.lines(road.copy(points = far)).map { if (it.kind == "divider") it.copy(kind = "dash") else it }
+            lines += LaneGeometry.lines(road.copy(points = near))
             if (step.lanes.isNotEmpty()) {
                 val approachPart = metrics.slice(maxOf(0.0, end - 130), end - 2)
-                val exitPart = metrics.slice(end + 2, end + 45)
+                val exitPart = metrics.slice(end + 2, end + 70)
                 val right = step.maneuver.modifier?.contains("right") == true
                 val exitShift = if (exit != null && !exit.oneway) {
                     if (right) (exit.forward - 0.5) * LANE_WIDTH else 0.5 * LANE_WIDTH

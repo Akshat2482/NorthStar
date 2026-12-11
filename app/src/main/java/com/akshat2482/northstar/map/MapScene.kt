@@ -49,7 +49,7 @@ import com.mapbox.maps.plugin.animation.easeTo
 
 const val STYLE_URL = "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json"
 private const val DEM_URL = "mapbox://mapbox.mapbox-terrain-dem-v1"
-private const val JUNCTION_ZOOM = 19.4
+private const val JUNCTION_ZOOM = 19.9
 
 fun LngLat.toPoint(): Point = Point.fromLngLat(lng, lat)
 fun Point.toLngLat() = LngLat(longitude(), latitude())
@@ -143,13 +143,36 @@ class MapScene(
         if (arrowView != null) map.subscribeCameraChanged { placeArrow() }
     }
 
+    private var arrowCentered = false
+    private var arrowShift = 0.0
+    private var arrowRoad = 0.0
+
     private fun placeArrow() {
         val view = arrowView ?: return
+        val host = hostView ?: return
         val at = arrowAt
-        if (at == null) { view.visibility = android.view.View.GONE; return }
-        val pixel = map.pixelForCoordinate(at.toPoint())
-        view.translationX = (hostView?.left ?: 0) + pixel.x.toFloat() - view.width / 2f
-        view.translationY = (hostView?.top ?: 0) + pixel.y.toFloat() - view.height / 2f
+        if (at == null || host.width == 0) { view.visibility = android.view.View.GONE; return }
+        var x: Double
+        var y: Double
+        if (arrowCentered) {
+            // While following, the camera keeps the car at the middle of the free map area; no projection needed.
+            val ins = if (screenHeight > 0) driveInsets() else insets()
+            x = ins.left + (host.width - ins.left - ins.right) / 2.0
+            y = ins.top + (host.height - ins.top - ins.bottom) / 2.0
+            if (arrowShift != 0.0) {
+                val camera = map.cameraState
+                val metersPerPixel = 78271.517 * kotlin.math.cos(Math.toRadians(camera.center.latitude())) / Math.pow(2.0, camera.zoom)
+                val rel = Math.toRadians(arrowRoad + 90.0 - camera.bearing)
+                x += arrowShift * kotlin.math.sin(rel) / metersPerPixel
+                y -= arrowShift * kotlin.math.cos(rel) / metersPerPixel * kotlin.math.cos(Math.toRadians(camera.pitch))
+            }
+        } else {
+            val pixel = map.pixelForCoordinate(at.toPoint())
+            x = pixel.x; y = pixel.y
+            if (x == 0.0 && y == 0.0) { view.visibility = android.view.View.GONE; return }
+        }
+        view.translationX = host.left + x.toFloat() - view.width / 2f
+        view.translationY = host.top + y.toFloat() - view.height / 2f
         view.rotation = arrowTurn.toFloat()
         view.visibility = android.view.View.VISIBLE
     }
@@ -194,8 +217,8 @@ class MapScene(
         // The lanes to be in for the next turn, as wide as a real lane at every zoom.
         style.addLayer(lineLayer("ns-lane-use", "ns-lane-use") {
             minZoom(15.5)
-            lineColor("#2f8cff")
-            lineOpacity(0.6)
+            lineColor("#7cc4ff")
+            lineOpacity(0.7)
             lineWidth(Expression.fromRaw("""["interpolate", ["exponential", 2], ["zoom"], 14, 1, 22, 256]"""))
             lineCap(LineCap.BUTT)
             lineJoin(LineJoin.ROUND)
@@ -203,6 +226,12 @@ class MapScene(
         style.addLayer(lineLayer("ns-lane-edge", "ns-lanes") {
             filter(kind("edge")); minZoom(15.5)
             lineColor("#f1f3f5"); lineWidth(width(1.6)); lineOpacity(0.9)
+        })
+        // Far from the turn lanes are separated by dashes; close to it the lines go solid.
+        style.addLayer(lineLayer("ns-lane-dash", "ns-lanes") {
+            filter(kind("dash")); minZoom(15.5)
+            lineColor("#f1f3f5"); lineWidth(width(1.4)); lineOpacity(0.8)
+            lineDasharray(listOf(3.0, 4.0))
         })
         style.addLayer(lineLayer("ns-lane-divider", "ns-lanes") {
             filter(kind("divider")); minZoom(15.5)
@@ -347,6 +376,7 @@ class MapScene(
             setLaneArrows(if (engine.showLanes) engine.junctionArrows else emptyList())
         }
 
+        if (screenHeight == 0) hostView?.height?.takeIf { it > 0 }?.let { screenHeight = it }
         val vehicle = engine.vehicle
         setPoint("ns-vehicle", vehicle)
         // In the lane view the route is drawn as the lane carpet instead of a line down the road's middle.
@@ -389,6 +419,9 @@ class MapScene(
             style.getLayerAs<SymbolLayer>("ns-vehicle")?.iconRotate(normalizeBearing(facing - shownBearing))
             val shift = engine.laneShiftNow
             arrowAt = if (shift != 0.0) offsetPoint(vehicle, engine.heading + 90.0, shift) else vehicle
+            arrowShift = shift
+            arrowRoad = engine.heading
+            arrowCentered = following && !entering && now >= settleUntil
             arrowTurn = normalizeBearing(facing - shownBearing)
             // Let the opening swoop into 3D finish before following frame by frame.
             if (following && (entering || now >= settleUntil)) {
