@@ -79,7 +79,6 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
     private lateinit var tiltButton: FrameLayout
     private lateinit var toast: TextView
     private lateinit var recenterButton: TextView
-    private lateinit var skipButton: TextView
     private lateinit var speedCard: View
     private lateinit var speedText: TextView
     private lateinit var limitCard: View
@@ -286,16 +285,6 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
         }
         shell.addView(recenterButton, frame(-2, 46, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL, bottom = 74))
 
-        skipButton = label("⏭  NEXT TURN", 12f, mono = true, spacing = 0.08f).apply {
-            gravity = Gravity.CENTER
-            background = clickable(Palette.color("#202429"), Palette.color("#474d53"))
-            pad(this, 18, 0)
-            elevation = dp(10).toFloat()
-            visibility = View.GONE
-            setOnClickListener { NavEngine.skipToNextTurn() }
-        }
-        shell.addView(skipButton, frame(-2, 46, Gravity.BOTTOM or Gravity.START, left = 13, bottom = 74))
-
         toast = label("", 12f).apply {
             background = box(Palette.color("#191d22"), Palette.BORDER, 4)
             pad(this, 17, 12)
@@ -443,7 +432,10 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
         val from = endpoint(Palette.TEXT, "FROM", originLabel).apply { addView(locate, linear(30, 30)) }
         val endpoints = column(
             from.apply { layoutParams = linear(height = if (wide) 53 else 44) },
-            endpoint(Palette.RED, "DESTINATION", destinationLabel).apply { layoutParams = linear(height = if (wide) 53 else 44) },
+            endpoint(Palette.RED, "DESTINATION", destinationLabel).apply {
+                layoutParams = linear(height = if (wide) 53 else 44)
+                setOnClickListener { focusSearch() }
+            },
         )
         pad(endpoints, 17, 4)
 
@@ -813,7 +805,6 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
         }
         recenterButton.visibility =
             if (engine.driving && scene?.following == false) View.VISIBLE else View.GONE
-        skipButton.visibility = if (engine.mode == Mode.SIMULATING) View.VISIBLE else View.GONE
     }
 
     override fun onMessage(message: String) {
@@ -916,6 +907,16 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
     private fun hideSearch() {
         resultsScroll.visibility = View.GONE
         search.clearFocus()
+    }
+
+    /** Puts the cursor in the search box and brings up the keyboard. */
+    private fun focusSearch() {
+        if (fullscreen) toggleFullscreen()
+        search.requestFocus()
+        search.setSelection(search.text.length)
+        search.selectAll()
+        val keyboard = getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+        search.post { keyboard.showSoftInput(search, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT) }
     }
 
     private fun locateMe() {
