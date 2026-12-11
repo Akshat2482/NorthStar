@@ -101,6 +101,55 @@ object NavEngine {
     var laneStatus = ""; private set
     /** One line along each lane the route can use for the next turn, when lane data allows. */
     var junctionUse: List<List<LngLat>> = emptyList(); private set
+    /** The lanes of the coming turn and where along the route it is, for highlighting the ones to use. */
+    var junctionLanes: List<Lane> = emptyList(); private set
+    var junctionEnd = 0.0; private set
+    /** Speed cameras along the route from OpenStreetMap. */
+    private var cameraHazards: List<Hazard> = emptyList()
+    private val spokenHazards = HashSet<String>()
+
+    /** The next warning ahead and how far away it is, when close enough to matter. */
+    fun upcomingHazard(): Pair<Hazard, Double>? {
+        val current = guidance ?: return null
+        val all = (current.route.hazards + cameraHazards).sortedBy { it.at }
+        val found = all.firstOrNull {
+            val ahead = it.at - current.progress
+            ahead >= -5 && ahead <= (if (it.kind == "speed_camera") 800.0 else 3000.0)
+        } ?: return null
+        return found to (found.at - current.progress).coerceAtLeast(0.0)
+    }
+
+    private fun loadCameras() {
+        val chosen = route ?: return
+        cameraHazards = emptyList()
+        spokenHazards.clear()
+        val south = chosen.points.minOf { it.lat } - 0.005
+        val north = chosen.points.maxOf { it.lat } + 0.005
+        val west = chosen.points.minOf { it.lng } - 0.005
+        val east = chosen.points.maxOf { it.lng } + 0.005
+        if ((north - south) * (east - west) > 4.0) return
+        network.execute {
+            val found = runCatching { Api.cameras(doubleArrayOf(south, west, north, east)) }.getOrDefault(emptyList())
+            val metrics = RouteMetrics(chosen.points)
+            val onRoute = found.mapNotNull { p ->
+                val m = metrics.match(p) ?: return@mapNotNull null
+                if (m.distance > 30) null else Hazard("speed_camera", "Speed camera", p, m.alongRoute)
+            }
+            main.post { if (route === chosen) { cameraHazards = onRoute; changed() } }
+        }
+    }
+
+    private fun announceHazard() {
+        if (!voiceEnabled || !ttsReady) return
+        val (hazard, distance) = upcomingHazard() ?: return
+        if (distance > (if (hazard.kind == "speed_camera") 600.0 else 1600.0)) return
+        if (!spokenHazards.add("${hazard.kind}@${hazard.at.toInt()}")) return
+        tts?.speak(
+            "${hazard.title} ahead in ${formatDistance(distance).replace(" mi", " miles")}",
+            TextToSpeech.QUEUE_ADD, null, "hazard",
+        )
+    }
+
     /** Where along the route the light-blue turn path starts and ends, in metres. */
     var junctionFrom = 0.0; private set
     var junctionTo = 0.0; private set
@@ -138,6 +187,7 @@ object NavEngine {
         val current = guidance ?: return
         if (current.stepIndex != junctionStep && junctionUse.isNotEmpty()) {
             junctionUse = emptyList()
+            junctionLanes = emptyList()
             junctionVersion++
         }
         val step = current.nextStep ?: return
@@ -146,6 +196,8 @@ object NavEngine {
         junctionShift = 0.0
         if (step.lanes.isEmpty()) { laneStatus = "LANES: NONE FOR THIS TURN"; return }
         val end = current.progress + current.distanceToNext
+        junctionLanes = step.lanes
+        junctionEnd = end
         junctionFrom = maxOf(0.0, end - 100)
         junctionTo = end + 60
         junctionUse = listOf(current.metrics.slice(junctionFrom, junctionTo))
@@ -232,6 +284,7 @@ object NavEngine {
         junctionStep = -1
         junctionShift = 0.0
         laneStatus = ""
+        junctionLanes = emptyList()
         if (junctionRoads.isNotEmpty() || junctionUse.isNotEmpty()) { junctionRoads = emptyList(); junctionUse = emptyList(); junctionArrows = emptyList(); junctionLines = emptyList(); junctionSurface = emptyList(); junctionVersion++ }
     }
     private var gpsHeadingAt = 0L
@@ -355,6 +408,7 @@ object NavEngine {
         stopSimulation()
         guidance = Guidance(chosen)
         announced = -1
+        loadCameras()
         mode = Mode.NAVIGATING
         routeVersion++
         if (!moving) heading = guidance!!.pose.heading
@@ -375,6 +429,7 @@ object NavEngine {
         if (chosen.points.size < 2 || mode == Mode.NAVIGATING) return
         stopSimulation()
         guidance = Guidance(chosen)
+        loadCameras()
         mode = Mode.SIMULATING
         routeVersion++
         heading = guidance!!.metrics.poseAt(0.0).heading
@@ -484,6 +539,7 @@ object NavEngine {
     }
 
     private fun announce() {
+        announceHazard()
         val current = guidance ?: return
         val step = current.nextStep ?: return
         val distance = current.distanceToNext

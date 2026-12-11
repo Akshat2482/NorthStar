@@ -1,7 +1,9 @@
 package com.akshat2482.northstar.car
 
 import android.app.Presentation
+import android.graphics.Color
 import android.graphics.Rect
+import android.graphics.Typeface
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.view.Gravity
@@ -34,6 +36,7 @@ class CarMap(
     private var mapView: MapView? = null
     private var speed: CarSpeed? = null
     private var lanes: CarLanes? = null
+    private var hazard: android.widget.TextView? = null
     var scene: MapScene? = null; private set
 
     private var width = 0
@@ -71,14 +74,26 @@ class CarMap(
         view.setViewTreeLifecycleOwner(owner) // a Presentation has none of its own
         val speedCard = CarSpeed(screen.context)
         val laneCard = CarLanes(screen.context)
+        val hazardPill = android.widget.TextView(screen.context).apply {
+            setTextColor(Color.BLACK)
+            textSize = 18f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(28, 14, 28, 14)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(Color.parseColor("#f5c518")); cornerRadius = 28f
+            }
+            visibility = android.view.View.GONE
+        }
         val layout = FrameLayout(screen.context).apply {
             addView(view, FrameLayout.LayoutParams(-1, -1))
             addView(speedCard, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END))
             addView(laneCard, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START))
+            addView(hazardPill, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
         }
         screen.setContentView(layout)
         speed = speedCard
         lanes = laneCard
+        hazard = hazardPill
         screen.show()
         view.onStart()
         val map = view.mapboxMap
@@ -147,6 +162,17 @@ class CarMap(
             if (NavEngine.driving) Math.round(NavEngine.currentSpeed * 2.23694).toInt() else null,
             NavEngine.speedLimit,
         )
+        hazard?.let { pill ->
+            val warning = if (NavEngine.driving) NavEngine.upcomingHazard() else null
+            pill.visibility = if (warning != null) android.view.View.VISIBLE else android.view.View.GONE
+            if (warning != null) {
+                pill.text = "⚠ ${warning.first.title.uppercase()} · ${com.akshat2482.northstar.core.formatDistance(warning.second).uppercase()}"
+                (pill.layoutParams as? FrameLayout.LayoutParams)?.let {
+                    val top = visible.top + 12
+                    if (it.topMargin != top) { it.topMargin = top; pill.layoutParams = it }
+                }
+            }
+        }
         // The lane card is the backup for when the map can't draw the lanes itself.
         val guidance = NavEngine.guidance
         val onMap = false
@@ -165,6 +191,7 @@ class CarMap(
         mapView = null
         speed = null
         lanes = null
+        hazard = null
         presentation?.dismiss()
         presentation = null
         virtualDisplay?.release()

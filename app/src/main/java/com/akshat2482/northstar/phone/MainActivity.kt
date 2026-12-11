@@ -80,6 +80,7 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
     private lateinit var toast: TextView
     private lateinit var recenterButton: TextView
     private lateinit var speedCard: View
+    private lateinit var hazardCard: TextView
     private lateinit var speedText: TextView
     private lateinit var limitCard: View
     private lateinit var carOverlay: LinearLayout
@@ -243,6 +244,14 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
         }
         // Top left, just under the turn card.
         shell.addView(speedCard, frame(78, -2, Gravity.TOP or Gravity.START, left = if (wide) 400 else 13, top = 88))
+
+        hazardCard = label("", 11f, Color.BLACK, mono = true, bold = true, spacing = 0.06f).apply {
+            background = box(Palette.color("#f5c518"), Palette.color("#f5c518"), 8)
+            pad(this, 12, 8)
+            elevation = dp(6).toFloat()
+            visibility = View.GONE
+        }
+        shell.addView(hazardCard, frame(-2, -2, Gravity.TOP or Gravity.START, left = (if (wide) 400 else 13) + 170, top = 88))
 
         limitText = label("--", 26f, Color.BLACK, mono = true, bold = true).apply { gravity = Gravity.CENTER }
         limitCard = column(
@@ -762,6 +771,13 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
             progressBar?.progress = if (guidance.metrics.total > 0) (1000 * guidance.progress / guidance.metrics.total).toInt() else 0
         }
         speedCard.visibility = if (engine.driving) View.VISIBLE else View.GONE
+        val warning = if (engine.driving) engine.upcomingHazard() else null
+        hazardCard.visibility = if (warning != null) View.VISIBLE else View.GONE
+        if (warning != null) {
+            val text = "⚠ ${warning.first.title.uppercase()} · ${formatDistance(warning.second).uppercase()}"
+            if (hazardCard.text != text) hazardCard.text = text
+            hazardCard.translationY = speedCard.translationY
+        }
         if (engine.driving) {
             val mph = Math.round(engine.currentSpeed * 2.23694).toString()
             if (speedText.text != mph) speedText.text = mph

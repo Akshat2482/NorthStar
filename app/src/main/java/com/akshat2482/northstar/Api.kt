@@ -179,7 +179,52 @@ object Api {
             signals(steps),
             speedLimits(json.getJSONArray("legs").getJSONObject(0)),
             congestion(json.getJSONArray("legs").getJSONObject(0)),
+            hazards(json.getJSONArray("legs").getJSONObject(0), (0 until line.length()).map { point(line.getJSONArray(it)) }),
         )
+    }
+
+    /** Incidents Mapbox reports along the route (traffic profile only), as warnings worth showing. */
+    private fun hazards(leg: JSONObject, points: List<LngLat>): List<Hazard> {
+        val list = leg.optJSONArray("incidents") ?: return emptyList()
+        val metrics = RouteMetrics(points)
+        return (0 until list.length()).mapNotNull { i ->
+            val item = list.optJSONObject(i) ?: return@mapNotNull null
+            val title = when (item.optString("type")) {
+                "accident" -> "Accident"
+                "construction" -> "Construction"
+                "road_closure" -> "Road closed"
+                "disabled_vehicle" -> "Stopped vehicle"
+                "road_hazard" -> "Road hazard"
+                "lane_restriction" -> "Lane restriction"
+                "weather" -> "Weather"
+                else -> return@mapNotNull null
+            }
+            if (item.optString("impact") == "low" && item.optString("type") != "road_closure") return@mapNotNull null
+            val index = item.optInt("geometry_index_start", -1)
+            if (index < 0 || index >= points.size) return@mapNotNull null
+            Hazard(item.optString("type"), title, points[index], metrics.cumulative[index])
+        }
+    }
+
+    /** Speed cameras mapped in OpenStreetMap inside [box] (south, west, north, east); best effort. */
+    fun cameras(box: DoubleArray): List<LngLat> {
+        val query = "[out:json][timeout:10];node[\"highway\"=\"speed_camera\"](" +
+            "${box[0]},${box[1]},${box[2]},${box[3]});out;"
+        var failure: Exception? = null
+        for (server in OVERPASS_SERVERS.toList()) {
+            try {
+                val text = get("$server?data=" + Uri.encode(query), "Camera data", 7000).trim()
+                if (!text.startsWith("{")) throw IOException("Camera server busy")
+                val elements = JSONObject(text).optJSONArray("elements") ?: return emptyList()
+                return (0 until elements.length()).mapNotNull { i ->
+                    val node = elements.getJSONObject(i)
+                    if (node.has("lat") && node.has("lon")) LngLat(node.getDouble("lon"), node.getDouble("lat")) else null
+                }
+            } catch (e: Exception) {
+                failure = e
+            }
+        }
+        throw failure ?: IOException("Camera data is unavailable.")
     }
 
     private fun congestion(leg: JSONObject): List<String> {

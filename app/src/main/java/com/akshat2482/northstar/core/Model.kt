@@ -17,6 +17,9 @@ data class Step(
     val maneuver: Maneuver,
     val lanes: List<Lane> = emptyList(),
 )
+/** Something to watch for ahead on the route: an incident or a speed camera, [at] metres along it. */
+data class Hazard(val kind: String, val title: String, val point: LngLat, val at: Double)
+
 data class Route(
     val points: List<LngLat>,
     val distance: Double,
@@ -28,6 +31,8 @@ data class Route(
     val speedLimits: List<Int?> = emptyList(),
     /** Traffic on each stretch of the route: low, moderate, heavy or severe; empty without live traffic. */
     val congestion: List<String> = emptyList(),
+    /** Live incidents on the route from Mapbox traffic. */
+    val hazards: List<Hazard> = emptyList(),
 )
 
 fun formatDistance(meters: Double): String {

@@ -105,7 +105,7 @@ class MapScene(
     private var centeredOnFix = false
 
     private val sources: Map<String, GeoJsonSource> =
-        listOf("ns-alternatives", "ns-route", "ns-origin", "ns-destination", "ns-location", "ns-vehicle", "ns-route-signals", "ns-lanes", "ns-lane-use", "ns-lane-arrows", "ns-lane-surface", "ns-arrow")
+        listOf("ns-alternatives", "ns-route", "ns-origin", "ns-destination", "ns-location", "ns-vehicle", "ns-route-signals", "ns-lanes", "ns-lane-use", "ns-lane-arrows", "ns-lane-surface", "ns-arrow", "ns-lane-band")
             .associateWith { geoJsonSource(it) }
 
     init {
@@ -252,6 +252,16 @@ class MapScene(
             fillColor("#2a2f36")
             fillOpacity(0.97)
         })
+        // The lanes you can use for the next turn, as wide as a real lane at every zoom.
+        style.addLayer(lineLayer("ns-lane-band", "ns-lane-band") {
+            minZoom(15.5)
+            lineColor("#8fd0ff")
+            lineOpacity(0.55)
+            lineEmissiveStrength(1.0)
+            lineWidth(Expression.fromRaw("""["interpolate", ["exponential", 2], ["zoom"], 14, 1, 22, 256]"""))
+            lineCap(LineCap.BUTT)
+            lineJoin(LineJoin.ROUND)
+        })
         // The lanes to be in for the next turn, as wide as a real lane at every zoom.
         style.addLayer(lineLayer("ns-lane-use", "ns-lane-use") {
             minZoom(15.5)
@@ -361,6 +371,65 @@ class MapScene(
     }
 
     /** Draws the route in pieces, one per stretch of equal traffic, so each can take its colour. */
+    private var laneOneway: Boolean? = null
+    private var onewayAsked = -1
+
+    /** Finds out from the map's road data whether the road is one-way (lanes centred on the route) or two-way. */
+    private fun checkRoadDirection(guidance: com.akshat2482.northstar.core.Guidance) {
+        val version = engine().junctionVersion
+        if (onewayAsked == version) return
+        onewayAsked = version
+        laneOneway = null
+        val probe = guidance.metrics.poseAt(maxOf(0.0, engine().junctionEnd - 30)).point
+        map.querySourceFeatures(
+            "ns-streets",
+            com.mapbox.maps.SourceQueryOptions(listOf("road"), Expression.literal(true)),
+        ) { result ->
+            val found = result.value ?: return@querySourceFeatures
+            var best: Feature? = null
+            var bestDistance = 25.0
+            for (item in found) {
+                val feature = item.queriedFeature.feature
+                val kind = feature.getStringProperty("class") ?: ""
+                if (kind == "path" || kind == "pedestrian" || kind == "track") continue
+                val geometry = feature.geometry()
+                val lines: List<List<LngLat>> = when (geometry) {
+                    is LineString -> listOf(geometry.coordinates().map { LngLat(it.longitude(), it.latitude()) })
+                    is com.mapbox.geojson.MultiLineString -> geometry.coordinates().map { line ->
+                        line.map { LngLat(it.longitude(), it.latitude()) }
+                    }
+                    else -> emptyList()
+                }
+                for (line in lines) {
+                    if (line.size < 2) continue
+                    val d = com.akshat2482.northstar.core.RouteMetrics(line).match(probe)?.distance ?: continue
+                    if (d < bestDistance) { bestDistance = d; best = feature }
+                }
+            }
+            laneOneway = best?.getStringProperty("oneway") == "true"
+            drawnLaneProgress = -1.0 // redraw the lanes with the right layout
+        }
+    }
+
+    private fun engine() = NavEngine
+
+    /** One band along each lane you may use, carried round the turn onto the new road. */
+    private fun laneBands(guidance: com.akshat2482.northstar.core.Guidance): List<List<LngLat>> {
+        val lanes = engine().junctionLanes
+        if (lanes.isEmpty()) return emptyList()
+        val end = engine().junctionEnd
+        val oneway = laneOneway ?: false
+        val metrics = guidance.metrics
+        val approach = metrics.slice(maxOf(guidance.progress, end - 130), end - 3)
+        val exit = metrics.slice(end + 3, end + 55)
+        return lanes.withIndex().filter { it.value.valid }.map { (i, _) ->
+            com.akshat2482.northstar.core.LaneGeometry.carpet(
+                approach, exit,
+                com.akshat2482.northstar.core.LaneGeometry.laneShift(i, lanes.size, oneway), 1.8,
+            )
+        }
+    }
+
     private fun setRoute(points: List<LngLat>, congestion: List<String>) {
         val features = ArrayList<Feature>()
         var start = 0
@@ -416,10 +485,13 @@ class MapScene(
                 drawnLaneProgress = guidance.progress
                 val from = maxOf(guidance.progress, engine.junctionFrom)
                 setLines("ns-lane-use", listOf(guidance.metrics.slice(from, engine.junctionTo)))
+                setLines("ns-lane-band", laneBands(guidance))
             }
+            checkRoadDirection(guidance)
         } else if (laneKey != drawnLanes) {
             drawnLanes = laneKey
             setLines("ns-lane-use", emptyList())
+            setLines("ns-lane-band", emptyList())
         }
 
         if (screenHeight == 0) hostView?.height?.takeIf { it > 0 }?.let { screenHeight = it }
