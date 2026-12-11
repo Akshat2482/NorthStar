@@ -139,6 +139,10 @@ object NavEngine {
                 if (!roads.isNullOrEmpty()) {
                     laneOverlay(current, step, roads)
                     junctionRoads = roads
+                    if (junctionLines.isEmpty()) {
+                        // Road data arrived but had no usable lane count here: say so and keep the strip card.
+                        laneStatus = "LANES: ${roads.size} ROADS · NO OSM LANE COUNT"
+                    } else
                     laneStatus = "LANES: ${roads.size} ROADS · ${junctionLines.size} LINES · ${junctionUse.size} TO USE · ${junctionArrows.size} ARROWS"
                     junctionVersion++
                     changed()
@@ -165,10 +169,10 @@ object NavEngine {
         val exit = LaneGeometry.roadAt(after.point, after.heading, roads)
         val lines = ArrayList<LaneLine>()
         // Only the two roads of the turn, cut short of the junction itself: no cross streets, no clutter.
-        if (road != null && (step.lanes.isNotEmpty() || road.counted)) {
-            val lanes = step.lanes.size.takeIf { it > 0 }
+        // Lane lines come from the OpenStreetMap lane count only; Mapbox lanes just pick which lane to use.
+        if (road != null && road.counted) {
             val approach = metrics.slice(maxOf(0.0, end - 150), end - 9)
-            lines += LaneGeometry.lines(road.copy(points = approach, forward = lanes ?: road.forward))
+            lines += LaneGeometry.lines(road.copy(points = approach))
             if (step.lanes.isNotEmpty()) {
                 junctionUse = LaneGeometry.usableLanes(metrics.slice(maxOf(0.0, end - 130), end + 6), step.lanes, road.oneway)
                 junctionArrows = LaneGeometry.arrows(metrics, end - 22, step.lanes, road.oneway)

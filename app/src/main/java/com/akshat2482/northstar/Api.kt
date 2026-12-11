@@ -118,7 +118,10 @@ object Api {
         val query = "[out:json][timeout:10];way(around:${radius.toInt()},${center.lat},${center.lng})" +
             "[highway~\"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|" +
             "motorway_link|trunk_link|primary_link|secondary_link|tertiary_link)\$\"];out geom;"
-        val body = JSONObject(get("$server?data=" + Uri.encode(query), "Road data", 7000))
+        val text = get("$server?data=" + Uri.encode(query), "Road data", 7000).trim()
+        // A busy server answers with an XML error page instead of JSON; treat that as a failure so the next server is tried.
+        if (!text.startsWith("{")) throw IOException("Road server busy")
+        val body = JSONObject(text)
         val elements = body.optJSONArray("elements") ?: return emptyList()
         return (0 until elements.length()).mapNotNull { i ->
             val way = elements.getJSONObject(i)
