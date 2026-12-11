@@ -336,6 +336,16 @@ object NavEngine {
         changed()
     }
 
+    /** Test shortcut: jump a preview drive to about 260 m before the next turn. */
+    fun skipToNextTurn() {
+        val current = guidance ?: return
+        if (mode != Mode.SIMULATING) return
+        val target = (current.progress + current.distanceToNext - 260.0)
+            .coerceIn(current.progress, current.metrics.total - 1.0)
+        val fraction = target / current.metrics.total
+        simulationStart = System.currentTimeMillis() - (fraction * simulationLength).toLong()
+    }
+
     private val tick = object : Runnable {
         override fun run() {
             val current = guidance ?: return

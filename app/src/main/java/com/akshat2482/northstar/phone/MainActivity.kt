@@ -79,6 +79,7 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
     private lateinit var tiltButton: FrameLayout
     private lateinit var toast: TextView
     private lateinit var recenterButton: TextView
+    private lateinit var skipButton: TextView
     private lateinit var speedCard: View
     private lateinit var speedText: TextView
     private lateinit var limitCard: View
@@ -284,6 +285,16 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
             setOnClickListener { locateMe() }
         }
         shell.addView(recenterButton, frame(-2, 46, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL, bottom = 74))
+
+        skipButton = label("⏭  NEXT TURN", 12f, mono = true, spacing = 0.08f).apply {
+            gravity = Gravity.CENTER
+            background = clickable(Palette.color("#202429"), Palette.color("#474d53"))
+            pad(this, 18, 0)
+            elevation = dp(10).toFloat()
+            visibility = View.GONE
+            setOnClickListener { NavEngine.skipToNextTurn() }
+        }
+        shell.addView(skipButton, frame(-2, 46, Gravity.BOTTOM or Gravity.START, left = 13, bottom = 74))
 
         toast = label("", 12f).apply {
             background = box(Palette.color("#191d22"), Palette.BORDER, 4)
@@ -802,6 +813,7 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
         }
         recenterButton.visibility =
             if (engine.driving && scene?.following == false) View.VISIBLE else View.GONE
+        skipButton.visibility = if (engine.mode == Mode.SIMULATING) View.VISIBLE else View.GONE
     }
 
     override fun onMessage(message: String) {
