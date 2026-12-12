@@ -528,16 +528,9 @@ class MapScene(
             )
         }
 
-        val laneKey = engine.junctionVersion * 2 + if (engine.showLanes) 1 else 0
-        if (false && guidance != null) {
-            if (laneKey != drawnLanes || guidance.progress - drawnLaneProgress >= 0.6) {
-                drawnLanes = laneKey
-                drawnLaneProgress = guidance.progress
-                setLines("ns-lane-use", listOf(lanePath(guidance)))
-            }
-            checkRoadDirection(guidance)
-        } else if (laneKey != drawnLanes || drawnLanes == -1) {
-            drawnLanes = laneKey
+        // No lane highlight is drawn; make sure nothing from an earlier drive is left on the map.
+        if (drawnLanes != -2) {
+            drawnLanes = -2
             setLines("ns-lane-use", emptyList())
             setLines("ns-lane-band", emptyList())
         }
