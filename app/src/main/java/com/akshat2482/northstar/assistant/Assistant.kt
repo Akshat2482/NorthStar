@@ -231,7 +231,7 @@ object Assistant {
     private class Intent2(val say: String, val action: String, val query: String, val where: String = "")
 
     private fun think(text: String, summary: String): Intent2 {
-        val system = """You are the voice assistant inside a car navigation app. Reply with one JSON object only:
+        val system = """You are the voice assistant inside a car navigation app. Always address the user as "sir" (for example "Certainly, sir." or "Done, sir."), in every spoken reply. Reply with one JSON object only:
 {"say": string, "action": string, "query": string, "where": string}
 "say" is the spoken reply. Keep it short and natural: one or two sentences, under 45 words.
 "action" is exactly one of:

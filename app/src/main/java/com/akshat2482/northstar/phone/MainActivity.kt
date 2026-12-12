@@ -118,7 +118,7 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
         MapboxOptions.accessToken = BuildConfig.MAPBOX_TOKEN
         WindowCompat.setDecorFitsSystemWindows(window, false)
         build()
-        if (savedInstanceState == null) { // not on rotation, only a fresh start
+        if (savedInstanceState == null && !NavEngine.driving) { // not on rotation or while navigating, only a fresh start
             splash = SplashView(this).also { addContentView(it, ViewGroup.LayoutParams(-1, -1)) }
         }
         setUpMap()
@@ -1101,6 +1101,8 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
             when {
                 resultsScroll.visibility == View.VISIBLE -> hideSearch()
                 fullscreen -> toggleFullscreen()
+                // Never close the app mid-drive: send it to the background so navigation keeps running.
+                NavEngine.driving || NavEngine.mode != Mode.IDLE -> moveTaskToBack(true)
                 else -> finish()
             }
         }

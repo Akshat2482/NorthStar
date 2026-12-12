@@ -79,24 +79,24 @@ class GlowView(context: Context) : View(context) {
             Assistant.State.SPEAKING -> 0.55f + 0.2f * sin(t * 3f)
             Assistant.State.IDLE -> 0f
         }
-        shown += (target - shown) * (if (target > shown) 0.3f else 0.03f)
+        shown += (target - shown) * (if (target > shown) 0.3f else 0.018f)
         spin = (spin + dt * (70f + shown * 260f)) % 360f
-        if (shown < 0.01f && state == Assistant.State.IDLE) { lastTime = 0L; return }
+        if (shown < 0.002f && state == Assistant.State.IDLE) { lastTime = 0L; return }
 
         // Dim the map a little so the glow and the words stand out, but keep it clearly visible.
-        canvas.drawColor(Color.argb((shown * 100).toInt().coerceIn(0, 100), 0, 0, 0))
+        canvas.drawColor(Color.argb((shown * 90).toInt().coerceIn(0, 90), 0, 0, 0))
 
         val arc = sweep ?: return
         matrix.setRotate(spin, width / 2f, height / 2f)
         arc.setLocalMatrix(matrix)
         rim.shader = arc
-        val reach = (30f + shown * 70f) * d
+        val reach = (14f + shown * 34f) * d
         val layers = 18
         for (i in 0 until layers) {
             val f = i / (layers - 1f)
             rim.strokeWidth = (3f * d) + f * reach * 0.7f
             val inset = f * reach * 0.55f + rim.strokeWidth / 2
-            rim.alpha = ((1f - f) * (1f - f) * 255f * (0.4f + shown * 0.6f)).toInt().coerceIn(0, 255)
+            rim.alpha = ((1f - f) * (1f - f) * 255f * (shown * 1.5f).coerceIn(0f, 1f)).toInt().coerceIn(0, 255)
             box.set(inset, inset, width - inset, height - inset)
             canvas.drawRoundRect(box, 26f * d / 2.6f, 26f * d / 2.6f, rim)
         }
