@@ -67,7 +67,7 @@ private fun maneuver(context: CarContext, source: Maneuver): CarManeuver {
 }
 
 fun carStep(context: CarContext, step: Step): CarStep {
-    val builder = CarStep.Builder(maneuverLabel(step.maneuver, step.name)).setManeuver(maneuver(context, step.maneuver))
+    val builder = CarStep.Builder(step.name.ifBlank { maneuverLabel(step.maneuver, step.name) }) // just the road keeps the turn card small.setManeuver(maneuver(context, step.maneuver))
     if (step.name.isNotBlank()) builder.setRoad(step.name)
     return builder.build()
 }

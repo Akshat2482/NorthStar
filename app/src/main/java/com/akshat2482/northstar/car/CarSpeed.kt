@@ -22,7 +22,7 @@ class CarSpeed(context: Context) : LinearLayout(context) {
     private val density = context.resources.displayMetrics.density
     private fun dp(value: Int) = (value * density).toInt()
 
-    private val speed = text(38f, Color.BLACK)
+    private val speed = text(34f, Color.BLACK)
     private val speedBox = LinearLayout(context)
     private val limit = text(40f, Color.BLACK)
     private val sign = LinearLayout(context)
@@ -34,8 +34,10 @@ class CarSpeed(context: Context) : LinearLayout(context) {
         speedBox.apply {
             orientation = VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            minimumWidth = dp(84)
-            setPadding(dp(12), dp(8), dp(12), dp(8))
+            gravity = Gravity.CENTER
+            minimumWidth = dp(62)
+            minimumHeight = dp(84)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
             addView(speed)
             addView(text(11f, Color.parseColor("#5f6368")).apply { text = "MPH" })
             background = GradientDrawable().apply {

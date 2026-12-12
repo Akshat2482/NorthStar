@@ -71,6 +71,11 @@ class CarMap(
         val screen = Presentation(context, display.display)
         MapboxOptions.accessToken = BuildConfig.MAPBOX_TOKEN
         val view = MapView(screen.context, MapInitOptions(screen.context, textureView = true, styleUri = null))
+        view.compass.updateSettings { enabled = false }
+        view.scalebar.updateSettings { enabled = false }
+        // Mapbox's logo and info button must stay visible, so move them to the middle, clear of the cards.
+        view.logo.updateSettings { position = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; marginRight = 140f }
+        view.attribution.updateSettings { position = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; marginLeft = 110f }
         view.setViewTreeLifecycleOwner(owner) // a Presentation has none of its own
         val speedCard = CarSpeed(screen.context)
         val laneCard = CarLanes(screen.context)
