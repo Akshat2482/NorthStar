@@ -474,7 +474,8 @@ class MapScene(
                 modifier.contains("right") -> valid.last()
                 else -> valid[valid.size / 2]
             }
-            full = LaneGeometry.laneShift(pick, lanes.size, laneOneway ?: false)
+            // The HD lane lines can't be read from the map, so the highlight stays on the road's own line.
+            full = 0.0
         }
         var d = from
         val shifts = raw.indices.map { i ->
@@ -582,7 +583,7 @@ class MapScene(
             // The arrow stands facing the screen; turn it by how far the road is from straight up.
             val shownBearing = if (following && !entering && now >= settleUntil) bearing else map.cameraState.bearing
             style.getLayerAs<SymbolLayer>("ns-vehicle")?.iconRotate(normalizeBearing(facing - shownBearing))
-            val shift = engine.laneShiftNow
+            val shift = 0.0
             arrowAt = if (shift != 0.0) offsetPoint(vehicle, engine.heading + 90.0, shift) else vehicle
             arrowShift = shift
             arrowRoad = engine.heading
@@ -644,9 +645,9 @@ class MapScene(
             if (kotlin.math.abs(moved) > 0.02) userZoom += moved
         }
         // Zoom out as speed rises: close on streets, wide on the highway.
-        val mph = NavEngine.currentSpeed * 2.237
-        val target = driveZoom - 1.8 * ((mph - 25.0) / 40.0).coerceIn(0.0, 1.0)
-        driveBase += (target - driveBase) * 0.03
+        val mph = maxOf(NavEngine.currentSpeed * 2.237, (NavEngine.speedLimit ?: 0).toDouble())
+        val target = driveZoom - 3.8 * ((mph - 30.0) / 35.0).coerceIn(0.0, 1.0)
+        driveBase += (target - driveBase) * 0.05
         // Lane-level zoom only for the last stretch before a junction or exit.
         val step = if (NavEngine.nearJunction) 0.03 else -0.025
         junctionBlend = (junctionBlend + step).coerceIn(0.0, 1.0)
