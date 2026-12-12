@@ -67,13 +67,14 @@ object Api {
     }
 
     /** [course] makes a reroute start the way the car is already heading, not with a U-turn. */
-    fun routes(origin: LngLat, destination: LngLat, course: Double? = null): List<Route> {
+    fun routes(origin: LngLat, destination: LngLat, course: Double? = null, via: List<LngLat> = emptyList()): List<Route> {
         val traffic = trafficAvailable
         val base = if (traffic) "https://api.mapbox.com/directions/v5/mapbox/driving-traffic"
         else "https://router.project-osrm.org/route/v1/driving"
-        var url = "$base/${origin.lng},${origin.lat};${destination.lng},${destination.lat}" +
-            "?overview=full&geometries=geojson&steps=true&alternatives=true"
-        if (course != null) url += "&bearings=${course.toInt().coerceIn(0, 359)},60;"
+        val coords = (listOf(origin) + via + destination).joinToString(";") { "${it.lng},${it.lat}" }
+        var url = "$base/$coords" +
+            "?overview=full&geometries=geojson&steps=true&alternatives=${via.isEmpty()}"
+        if (course != null) url += "&bearings=${course.toInt().coerceIn(0, 359)},60" + ";".repeat(via.size + 1)
         if (traffic) url += "&annotations=maxspeed,congestion&access_token=" + BuildConfig.MAPBOX_TOKEN
         val body = JSONObject(get(url, "Route service"))
         val list = body.optJSONArray("routes")
@@ -154,37 +155,66 @@ object Api {
 
     private fun point(array: JSONArray) = LngLat(array.getDouble(0), array.getDouble(1))
 
-    private fun parseRoute(json: JSONObject, traffic: Boolean): Route {
-        val line = json.getJSONObject("geometry").getJSONArray("coordinates")
-        val steps = json.getJSONArray("legs").getJSONObject(0).getJSONArray("steps")
-        return Route(
-            (0 until line.length()).map { point(line.getJSONArray(it)) },
-            json.getDouble("distance"),
-            json.getDouble("duration"),
-            (0 until steps.length()).map { i ->
-                val step = steps.getJSONObject(i)
-                val maneuver = step.getJSONObject("maneuver")
-                Step(
-                    step.optString("name"),
-                    step.getDouble("distance"),
-                    Maneuver(
-                        maneuver.getString("type"),
-                        maneuver.optString("modifier").ifBlank { null },
-                        point(maneuver.getJSONArray("location")),
-                    ),
-                    lanes(step),
-                )
-            },
-            traffic,
-            signals(steps),
-            speedLimits(json.getJSONArray("legs").getJSONObject(0)),
-            congestion(json.getJSONArray("legs").getJSONObject(0)),
-            hazards(json.getJSONArray("legs").getJSONObject(0), (0 until line.length()).map { point(line.getJSONArray(it)) }),
+    private fun parseStep(step: JSONObject): Step {
+        val maneuver = step.getJSONObject("maneuver")
+        return Step(
+            step.optString("name"),
+            step.getDouble("distance"),
+            Maneuver(
+                maneuver.getString("type"),
+                maneuver.optString("modifier").ifBlank { null },
+                point(maneuver.getJSONArray("location")),
+            ),
+            lanes(step),
         )
     }
 
+    /** One route, with every leg (the stops on the way) joined end to end. */
+    private fun parseRoute(json: JSONObject, traffic: Boolean): Route {
+        val line = json.getJSONObject("geometry").getJSONArray("coordinates")
+        val points = (0 until line.length()).map { point(line.getJSONArray(it)) }
+        val legs = json.getJSONArray("legs")
+        val allSteps = ArrayList<Step>()
+        val allSignals = ArrayList<LngLat>()
+        val allLimits = ArrayList<Int?>()
+        val allCongestion = ArrayList<String>()
+        val allHazards = ArrayList<Hazard>()
+        var offset = 0
+        for (l in 0 until legs.length()) {
+            val leg = legs.getJSONObject(l)
+            val raw = leg.getJSONArray("steps")
+            for (i in 0 until raw.length()) allSteps.add(parseStep(raw.getJSONObject(i)))
+            allSignals.addAll(signals(raw))
+            allLimits.addAll(speedLimits(leg))
+            val cong = congestion(leg)
+            allCongestion.addAll(cong)
+            allHazards.addAll(hazards(leg, points, offset))
+            offset += cong.size
+        }
+        return Route(
+            points, json.getDouble("distance"), json.getDouble("duration"),
+            allSteps, traffic, allSignals.distinct(), allLimits, allCongestion, allHazards,
+        )
+    }
+
+    /** Places matching [query] with coordinates, nearest [near] first; for the assistant. */
+    fun places(query: String, near: LngLat?, limit: Int = 10): List<Place> {
+        if (!trafficAvailable) throw IOException("Place search needs a Mapbox token.")
+        var url = "https://api.mapbox.com/search/searchbox/v1/forward?q=${Uri.encode(query)}&limit=$limit&language=en" +
+            "&access_token=${BuildConfig.MAPBOX_TOKEN}"
+        if (near != null) url += "&proximity=${near.lng},${near.lat}"
+        val features = JSONObject(get(url, "Place search", 8000)).optJSONArray("features") ?: return emptyList()
+        return (0 until features.length()).mapNotNull { i ->
+            val feature = features.getJSONObject(i)
+            val c = feature.optJSONObject("geometry")?.optJSONArray("coordinates") ?: return@mapNotNull null
+            val props = feature.optJSONObject("properties") ?: return@mapNotNull null
+            val area = props.optString("full_address").ifBlank { props.optString("place_formatted") }
+            Place(props.optString("name"), area, LngLat(c.getDouble(0), c.getDouble(1)))
+        }
+    }
+
     /** Incidents Mapbox reports along the route (traffic profile only), as warnings worth showing. */
-    private fun hazards(leg: JSONObject, points: List<LngLat>): List<Hazard> {
+    private fun hazards(leg: JSONObject, points: List<LngLat>, offset: Int = 0): List<Hazard> {
         val list = leg.optJSONArray("incidents") ?: return emptyList()
         val metrics = RouteMetrics(points)
         return (0 until list.length()).mapNotNull { i ->
@@ -200,8 +230,9 @@ object Api {
                 else -> return@mapNotNull null
             }
             if (item.optString("impact") == "low" && item.optString("type") != "road_closure") return@mapNotNull null
-            val index = item.optInt("geometry_index_start", -1)
-            if (index < 0 || index >= points.size) return@mapNotNull null
+            val raw = item.optInt("geometry_index_start", -1)
+            val index = raw + offset
+            if (raw < 0 || index >= points.size) return@mapNotNull null
             Hazard(item.optString("type"), title, points[index], metrics.cumulative[index])
         }
     }

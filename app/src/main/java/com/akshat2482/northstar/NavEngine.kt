@@ -52,6 +52,8 @@ object NavEngine {
     var heading = 0.0; private set
     var mapCenter = SAN_FRANCISCO
     var destination: Place? = null; private set
+    /** Stops to make on the way to [destination], in order. */
+    var stops: List<Place> = emptyList(); private set
     var routes: List<Route> = emptyList(); private set
     var selected = 0; private set
     var guidance: Guidance? = null; private set
@@ -307,11 +309,26 @@ object NavEngine {
         if (::app.isInitialized) return
         app = context.applicationContext
         tts = TextToSpeech(app) { status -> ttsReady = status == TextToSpeech.SUCCESS }
+        tts?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) {}
+            override fun onDone(utteranceId: String?) { finishSpeech(utteranceId) }
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String?) { finishSpeech(utteranceId) }
+            override fun onStop(utteranceId: String?, interrupted: Boolean) { finishSpeech(utteranceId) }
+        })
+    }
+
+    private fun finishSpeech(id: String?) {
+        val callback = id?.let { speechDone.remove(it) } ?: return
+        main.post(callback)
     }
 
     fun addListener(listener: Listener) { listeners.addIfAbsent(listener) }
     fun removeListener(listener: Listener) { listeners.remove(listener) }
-    private fun changed() = listeners.forEach { it.onDriveChanged() }
+    private fun changed() {
+        if (stops.isNotEmpty() && driving) checkStops()
+        listeners.forEach { it.onDriveChanged() }
+    }
     fun message(text: String) = listeners.forEach { it.onMessage(text) }
 
     /** Places matching [query], nearest to you first; falls back to a slower free search. */
@@ -335,6 +352,7 @@ object NavEngine {
 
     fun setDestination(place: Place) {
         stop()
+        stops = emptyList()
         destination = place
         calculate(rerouting = false)
     }
@@ -342,8 +360,9 @@ object NavEngine {
     private fun calculate(rerouting: Boolean) {
         val target = destination ?: return
         val id = ++requestId
-        val from = origin
-        val direction = if (rerouting) course else null
+        val from = if (driving) (vehicle ?: origin) else origin
+        val via = stops.map { it.point }
+        val direction = if (rerouting && mode == Mode.NAVIGATING) course else null
         routing = true
         routeError = null
         if (!rerouting) {
@@ -355,8 +374,8 @@ object NavEngine {
         network.execute {
             val result = runCatching {
                 // Some roads have no route in the given direction, so fall back to any direction.
-                runCatching { Api.routes(from, target.point, direction) }
-                    .getOrElse { if (direction == null) throw it else Api.routes(from, target.point) }
+                runCatching { Api.routes(from, target.point, direction, via) }
+                    .getOrElse { if (direction == null) throw it else Api.routes(from, target.point, null, via) }
             }
             main.post {
                 if (id != requestId) return@post
@@ -368,6 +387,7 @@ object NavEngine {
                     announced = -1
                     clearJunction()
                     if (mode == Mode.NAVIGATING) snapToRoad()
+                    if (mode == Mode.SIMULATING) { stopSimulation(); startSimulation() }
                     routeVersion++
                 }.onFailure {
                     val text = it.message ?: "Unable to calculate this route."
@@ -526,6 +546,7 @@ object NavEngine {
         stop()
         requestId++
         destination = null
+        stops = emptyList()
         routes = emptyList()
         guidance = null
         routing = false
@@ -533,6 +554,45 @@ object NavEngine {
         routeVersion++
         changed()
     }
+
+    /** Adds a stop before the destination and rebuilds the route through it. */
+    fun addStop(place: Place) {
+        if (destination == null) return
+        stops = stops + place
+        calculate(rerouting = driving)
+    }
+
+    /** Drops the stop you added last, if any, and rebuilds the route. */
+    fun removeLastStop(): Place? {
+        val gone = stops.lastOrNull() ?: return null
+        stops = stops.dropLast(1)
+        calculate(rerouting = driving)
+        return gone
+    }
+
+    /** Forgets a stop once you have reached it, so a reroute does not go back for it. */
+    private fun checkStops() {
+        val next = stops.firstOrNull() ?: return
+        val here = vehicle ?: return
+        if (distanceBetween(here, next.point) < 60) {
+            stops = stops.drop(1)
+            message("Stop reached: ${next.name}")
+        }
+    }
+
+    private val speechDone = java.util.concurrent.ConcurrentHashMap<String, () -> Unit>()
+
+    /** Says [text] aloud even when turn voice is muted; [done] runs when it finishes or is stopped. */
+    fun speak(text: String, done: (() -> Unit)? = null) {
+        if (!ttsReady || tts == null) { done?.let { main.post(it) }; return }
+        val id = "say" + System.nanoTime()
+        if (done != null) speechDone[id] = done
+        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, id)
+    }
+
+    fun stopSpeaking() = tts?.stop()
+
+    fun setVoice(on: Boolean) { if (on != voiceEnabled) toggleVoice() }
 
     fun toggleVoice() {
         voiceEnabled = !voiceEnabled

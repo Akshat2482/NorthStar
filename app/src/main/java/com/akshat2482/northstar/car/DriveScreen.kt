@@ -18,6 +18,7 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import com.akshat2482.northstar.Mode
 import com.akshat2482.northstar.NavEngine
+import com.akshat2482.northstar.assistant.Assistant
 import com.akshat2482.northstar.R
 
 /** The car's main screen: map, turn card and map buttons. */
@@ -35,6 +36,18 @@ class DriveScreen(context: CarContext, private val carMap: CarMap) : Screen(cont
         })
         lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onCreate(owner: LifecycleOwner) {
+                Assistant.init(carContext)
+                Assistant.carHost = object : Assistant.Host {
+                    override fun requestMic(done: (Boolean) -> Unit) {
+                        carContext.requestPermissions(listOf(Manifest.permission.RECORD_AUDIO)) { granted, _ ->
+                            done(granted.contains(Manifest.permission.RECORD_AUDIO))
+                        }
+                    }
+                    override fun scene() = carMap.scene
+                    override fun needKey() {
+                        CarToast.makeText(carContext, "Set up the assistant on your phone first: tap its mic button", CarToast.LENGTH_LONG).show()
+                    }
+                }
                 NavEngine.addListener(this@DriveScreen)
                 if (!NavEngine.hasLocationPermission) {
                     CarToast.makeText(carContext, "Allow location on your phone", CarToast.LENGTH_LONG).show()
@@ -46,6 +59,7 @@ class DriveScreen(context: CarContext, private val carMap: CarMap) : Screen(cont
             }
 
             override fun onDestroy(owner: LifecycleOwner) {
+                Assistant.carHost = null
                 NavEngine.removeListener(this@DriveScreen)
                 if (started) NavEngine.stop()
                 endTrip()
@@ -122,6 +136,7 @@ class DriveScreen(context: CarContext, private val carMap: CarMap) : Screen(cont
         // Two round buttons: back to the driving view, and 2D / 3D (it shows the view you would switch to).
         val flat = carMap.scene?.flat == true
         val mapActions = ActionStrip.Builder()
+            .addAction(mapButton(R.drawable.ic_mic) { Assistant.activate() })
             .addAction(mapButton(R.drawable.ic_locate) { carMap.scene?.recenter() })
             .addAction(
                 Action.Builder().setIcon(carContext.textIcon(if (flat) "3D" else "2D")).setOnClickListener {

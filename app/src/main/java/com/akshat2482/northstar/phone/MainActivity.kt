@@ -1,5 +1,8 @@
 package com.akshat2482.northstar.phone
 
+import com.akshat2482.northstar.assistant.Assistant
+import com.akshat2482.northstar.assistant.AssistantOverlay
+
 import android.graphics.Color
 import android.Manifest
 import androidx.activity.ComponentActivity
@@ -77,6 +80,8 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
     private lateinit var turnName: TextView
     private lateinit var voiceIcon: IconView
     private lateinit var tiltButton: FrameLayout
+    private lateinit var micButton: FrameLayout
+    private var micAnswer: ((Boolean) -> Unit)? = null
     private lateinit var toast: TextView
     private lateinit var recenterButton: TextView
     private lateinit var speedCard: View
@@ -305,6 +310,16 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
         shell.addView(resultsScroll, frame(width = if (wide) 500 else -1, gravity = Gravity.CENTER_HORIZONTAL, left = 12, top = 6, right = 12))
 
         setContentView(root)
+        addContentView(AssistantOverlay(this), android.view.ViewGroup.LayoutParams(-1, -1))
+        Assistant.init(applicationContext)
+        Assistant.phoneHost = object : Assistant.Host {
+            override fun requestMic(done: (Boolean) -> Unit) {
+                micAnswer = done
+                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 7)
+            }
+            override fun scene() = this@MainActivity.scene
+            override fun needKey() = askAssistantKey()
+        }
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
@@ -483,10 +498,13 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
             addView(View(context).apply { background = box(0, Palette.color("#62686e"), 10) }, frame(20, 20, Gravity.CENTER))
             addView(north, frame(height = -1))
         }
+        micButton = button(icon(Icons.MIC), "Assistant") { Assistant.activate() }
+        micButton.setOnLongClickListener { askAssistantKey(); true }
         tiltButton = button(icon(Icons.TILT), "3D buildings and terrain") {
             scene?.let { it.adjust(tilt = if (it.tilted) 0.0 else 62.0) }
         }
         return column(
+            micButton,
             button(icon(Icons.PLUS), "Zoom in") { scene?.zoomBy(1.0) },
             button(icon(Icons.MINUS), "Zoom out") { scene?.zoomBy(-1.0) },
             View(this).apply { setBackgroundColor(Palette.LINE); layoutParams = linear(28, 1, left = 4, top = 2, bottom = 2) },
@@ -1004,6 +1022,32 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
         if (Build.VERSION.SDK_INT >= 33) wanted += Manifest.permission.POST_NOTIFICATIONS
         val missing = wanted.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 1)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 7) {
+            micAnswer?.invoke(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+            micAnswer = null
+        }
+    }
+
+    private fun askAssistantKey() {
+        val input = EditText(this).apply {
+            hint = "gsk_..."
+            setText(Assistant.key)
+            setSingleLine()
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Assistant key")
+            .setMessage("Paste a free Groq API key (console.groq.com, then API Keys). It stays on this device only.")
+            .setView(input)
+            .setPositiveButton("Save") { _, _ ->
+                Assistant.saveKey(input.text.toString())
+                if (Assistant.hasKey) Assistant.activate()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     /** Opens geo: links shared from other apps. */

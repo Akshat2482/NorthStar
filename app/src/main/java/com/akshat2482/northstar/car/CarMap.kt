@@ -89,6 +89,7 @@ class CarMap(
             addView(speedCard, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END))
             addView(laneCard, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START))
             addView(hazardPill, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+            addView(com.akshat2482.northstar.assistant.AssistantOverlay(screen.context), FrameLayout.LayoutParams(-1, -1))
         }
         screen.setContentView(layout)
         speed = speedCard
