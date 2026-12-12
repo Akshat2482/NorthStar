@@ -64,6 +64,20 @@ object Markers {
         drawCircle(17f, 13f, 4f, fill(Color.WHITE))
     }
 
+    /** An amber pin for a stop on the way, to tell it apart from the red destination pin. */
+    fun stop(density: Float) = bitmap(34f, 34f, density) {
+        val pin = Path().apply {
+            moveTo(17f, 34f)
+            cubicTo(15f, 29f, 5f, 21f, 5f, 13f)
+            arcTo(RectF(5f, 1f, 29f, 25f), 180f, 180f)
+            cubicTo(29f, 21f, 19f, 29f, 17f, 34f)
+            close()
+        }
+        drawPath(pin, fill(c("#ffc857")))
+        drawPath(pin, stroke(Color.WHITE, 2f))
+        drawCircle(17f, 13f, 4f, fill(c("#15181c")))
+    }
+
     /** A traffic light: marks where one is, not which colour it is showing. */
     fun signal(density: Float) = bitmap(14f, 30f, density) {
         drawRoundRect(1f, 1f, 13f, 29f, 5f, 5f, fill(c("#15181c")))

@@ -107,7 +107,7 @@ class MapScene(
     private var centeredOnFix = false
 
     private val sources: Map<String, GeoJsonSource> =
-        listOf("ns-alternatives", "ns-route", "ns-origin", "ns-destination", "ns-location", "ns-vehicle", "ns-route-signals", "ns-lanes", "ns-lane-use", "ns-lane-arrows", "ns-lane-surface", "ns-arrow", "ns-lane-band")
+        listOf("ns-alternatives", "ns-route", "ns-origin", "ns-destination", "ns-stops", "ns-location", "ns-vehicle", "ns-route-signals", "ns-lanes", "ns-lane-use", "ns-lane-arrows", "ns-lane-surface", "ns-arrow", "ns-lane-band")
             .associateWith { geoJsonSource(it) }
 
     init {
@@ -120,6 +120,7 @@ class MapScene(
         config("showTransitLabels", com.mapbox.bindgen.Value.valueOf(false))
         style.addImage("ns-origin", Markers.origin(density))
         style.addImage("ns-destination", Markers.destination(density))
+        style.addImage("ns-stops", Markers.stop(density))
         style.addImage("ns-location", Markers.location(density))
         style.addImage("ns-vehicle", Markers.vehicle(density))
         style.addImage("ns-signal", Markers.signal(density))
@@ -147,6 +148,7 @@ class MapScene(
         symbol("ns-origin")
         symbol("ns-location")
         symbol("ns-destination", IconAnchor.BOTTOM)
+        symbol("ns-stops", IconAnchor.BOTTOM)
         symbol("ns-vehicle")
         style.getLayerAs<SymbolLayer>("ns-vehicle")?.apply {
             iconRotationAlignment(IconRotationAlignment.VIEWPORT)
@@ -366,6 +368,14 @@ class MapScene(
         })
     }
 
+    private var drawnStops: List<com.akshat2482.northstar.core.Place>? = null
+
+    private fun setStops(stops: List<com.akshat2482.northstar.core.Place>) {
+        drawnStops = stops
+        sources.getValue("ns-stops").featureCollection(FeatureCollection.fromFeatures(
+            stops.map { Feature.fromGeometry(Point.fromLngLat(it.point.lng, it.point.lat)) }))
+    }
+
     private fun setPoint(source: String, point: LngLat?) {
         val features = if (point == null) emptyList() else
             listOf(Feature.fromGeometry(Point.fromLngLat(point.lng, point.lat)))
@@ -497,6 +507,7 @@ class MapScene(
     fun render() {
         val engine = NavEngine
         val driving = engine.driving
+        if (engine.stops !== drawnStops) setStops(engine.stops)
         val newRoute = engine.routeVersion != drawnVersion
         if (newRoute) {
             drawnVersion = engine.routeVersion
