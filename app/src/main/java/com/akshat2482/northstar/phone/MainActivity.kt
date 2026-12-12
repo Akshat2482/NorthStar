@@ -1024,7 +1024,7 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
         if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 1)
     }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == 7) {
             micAnswer?.invoke(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
