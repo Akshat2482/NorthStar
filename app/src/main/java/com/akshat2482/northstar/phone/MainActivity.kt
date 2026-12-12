@@ -148,7 +148,7 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
             if (wide) marginRight = dp(92).toFloat() else marginLeft = dp(92).toFloat()
         }
 
-        mapView.setMaximumFps(Perf.fps)
+        map.setMaximumFps(Perf.fps)
         map.setCamera(CameraOptions.Builder().center(NavEngine.mapCenter.toPoint()).zoom(13.2).build())
         map.subscribeMapLoadingError {
             if (scene == null) status.text = "MAP UNAVAILABLE"
