@@ -197,6 +197,14 @@ object Api {
         )
     }
 
+    /** A street address for [at], or null when it can't be found; best effort. */
+    fun addressAt(at: LngLat): String? = runCatching {
+        val url = "https://api.mapbox.com/search/geocode/v6/reverse?longitude=${at.lng}&latitude=${at.lat}&limit=1" +
+            "&access_token=${BuildConfig.MAPBOX_TOKEN}"
+        val feature = JSONObject(get(url, "Address lookup", 6000)).optJSONArray("features")?.optJSONObject(0)
+        feature?.optJSONObject("properties")?.optString("full_address")?.ifBlank { null }
+    }.getOrNull()
+
     /** Places matching [query] with coordinates, nearest [near] first; for the assistant. */
     fun places(query: String, near: LngLat?, limit: Int = 10): List<Place> {
         if (!trafficAvailable) throw IOException("Place search needs a Mapbox token.")

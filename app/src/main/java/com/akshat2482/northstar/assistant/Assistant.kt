@@ -43,7 +43,7 @@ object Assistant {
 
     fun interface Listener { fun onAssistantChanged() }
 
-    private class Pending(val kind: String, val place: Place)
+    private class Pending(val kind: String, val place: Place, val name: String = "")
 
     private val main = Handler(Looper.getMainLooper())
     private val network = Executors.newSingleThreadExecutor()
@@ -70,6 +70,7 @@ object Assistant {
     fun init(context: Context) {
         if (::app.isInitialized) return
         app = context.applicationContext
+        SavedPlaces.init(app)
         key = prefs().getString("groq_key", "") ?: ""
         voiceKey = prefs().getString("eleven_key", "") ?: ""
     }
@@ -219,28 +220,32 @@ object Assistant {
             g.nextStep?.let { sb.append("; next_turn_in_ft=").append((g.distanceToNext * 3.281).toInt()).append(" (").append(it.name).append(")") }
             g.speedLimit?.let { sb.append("; speed_limit_mph=").append(it) }
         }
+        val saved = SavedPlaces.names()
+        sb.append("; saved_places=").append(if (saved.isEmpty()) "none" else saved.joinToString(", "))
         sb.append("; speed_mph=").append((e.currentSpeed * 2.237).toInt())
         sb.append("; turn_voice=").append(if (e.voiceEnabled) "on" else "muted")
         return sb.toString()
     }
 
-    private class Intent2(val say: String, val action: String, val query: String)
+    private class Intent2(val say: String, val action: String, val query: String, val where: String = "")
 
     private fun think(text: String, summary: String): Intent2 {
         val system = """You are the voice assistant inside a car navigation app. Reply with one JSON object only:
-{"say": string, "action": string, "query": string}
+{"say": string, "action": string, "query": string, "where": string}
 "say" is the spoken reply. Keep it short and natural: one or two sentences, under 45 words.
 "action" is exactly one of:
 - "navigate": go to a place; "query" is the place name or address as spoken.
 - "add_stop": add a stop on the way (gas, food, coffee, a store); "query" is what to search for, with the brand if named, e.g. "Costco gas station".
 - "remove_stop": remove the last stop added.
+- "save_place": remember a place under a name. "query" is the name (e.g. "home", "school", "work"). Leave "where" empty to save the user's CURRENT location; if they name a specific place or address to save, put it in "where".
+- "delete_place": forget a saved place; "query" is its name.
 - "cancel_route": end navigation and clear the route.
 - "voice_on", "voice_off": turn spoken turn directions on or muted.
 - "view_2d", "view_3d": switch map view.
 - "recenter": return the map to the car.
 - "zoom_in", "zoom_out": zoom the map.
 - "none": answer in "say". You can answer ANY question, not just driving ones: general knowledge, maths, conversions, definitions, advice, small talk, jokes. For trip questions (ETA, distance left, next turn, speed, limit) use the trip state below.
-Use "" for query when not needed. Never invent places, traffic or trip details you were not told about; for facts you are unsure of, say so. The user may be driving, so keep answers brief and easy to hear.
+Use "" for query and where when not needed. When the user says "home", "work", "school" or another saved place name, use navigate or add_stop with that name as the query. Never invent places, traffic or trip details you were not told about; for facts you are unsure of, say so. The user may be driving, so keep answers brief and easy to hear.
 Trip state: $summary"""
         val messages = JSONArray().put(JSONObject().put("role", "system").put("content", system))
         history.takeLast(4).forEach { (said, answer) ->
@@ -270,7 +275,7 @@ Trip state: $summary"""
                 connection.disconnect()
                 val content = JSONObject(raw).getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")
                 val json = JSONObject(content)
-                return Intent2(json.optString("say"), json.optString("action", "none"), json.optString("query"))
+                return Intent2(json.optString("say"), json.optString("action", "none"), json.optString("query"), json.optString("where"))
             } catch (error: Throwable) {
                 last = error
                 // A bad key or rate limit will not be fixed by the smaller model.
@@ -287,6 +292,8 @@ Trip state: $summary"""
         val scene = host?.scene()
         fun done(text: String) { history.add(said to text); reply(text, listenAfter = false) }
         when (intent.action) {
+            "save_place" -> savePlace(intent, ::done)
+            "delete_place" -> done(if (SavedPlaces.remove(intent.query)) "Forgot ${intent.query}." else "I don't have a place called ${intent.query}.")
             "navigate" -> search(intent.query, false) { place, note ->
                 if (place == null) done(note) else ask("navigate", place, "Navigate to ${place.name}${spokenArea(place)}?")
             }
@@ -313,6 +320,24 @@ Trip state: $summary"""
         }
     }
 
+    private fun savePlace(intent: Intent2, done: (String) -> Unit) {
+        val name = intent.query.trim()
+        if (name.isBlank()) return done("What should I call it?")
+        if (intent.where.isBlank()) {
+            val here = NavEngine.vehicle ?: NavEngine.location ?: return done("I don't have your location yet.")
+            network.execute {
+                val address = Api.addressAt(here) ?: "Saved location"
+                main.post {
+                    val place = SavedPlaces.save(name, here, address)
+                    done("Saved your current location as ${place.name}.")
+                }
+            }
+        } else search(intent.where, false) { place, note ->
+            if (place == null) done(note)
+            else ask("save", place, "Save ${place.name}${spokenArea(place)} as $name?", name)
+        }
+    }
+
     private fun spokenArea(place: Place): String {
         val bits = place.label.split(",").map { it.trim() }.filter { it.isNotBlank() && it != place.name }
         return if (bits.size >= 2) ", ${bits[bits.size - 2]}" else ""
@@ -321,6 +346,7 @@ Trip state: $summary"""
     /** Finds the best match: least detour from the route, or the nearest to you with no route. */
     private fun search(query: String, alongRoute: Boolean, done: (Place?, String) -> Unit) {
         if (query.isBlank()) return done(null, "What should I look for?")
+        SavedPlaces.find(query)?.let { return done(it, if (alongRoute) "${it.name}. Add it as a stop?" else "${it.name}.") }
         val here = NavEngine.vehicle ?: NavEngine.origin
         val guidance = NavEngine.guidance
         val ahead: List<LngLat> = if (alongRoute && guidance != null) {
@@ -349,8 +375,8 @@ Trip state: $summary"""
         }
     }
 
-    private fun ask(kind: String, place: Place, question: String) {
-        pending = Pending(kind, place)
+    private fun ask(kind: String, place: Place, question: String, name: String = "") {
+        pending = Pending(kind, place, name)
         reply(question, listenAfter = true)
     }
 
@@ -359,6 +385,10 @@ Trip state: $summary"""
         pending = null
         if (!yes) return reply("Okay, cancelled.", listenAfter = false)
         when (ask.kind) {
+            "save" -> {
+                val saved = SavedPlaces.save(ask.name, ask.place.point, ask.place.label)
+                reply("Saved as ${saved.name}.", listenAfter = false)
+            }
             "stop" -> {
                 NavEngine.addStop(ask.place)
                 reply("Added ${ask.place.name}. Rebuilding your route.", listenAfter = false)
