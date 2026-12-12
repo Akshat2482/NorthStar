@@ -13,7 +13,7 @@ object SavedPlaces {
 
     private fun prefs() = app.getSharedPreferences("northstar", Context.MODE_PRIVATE)
 
-    private fun clean(name: String) = name.lowercase().replace(Regex("^(my|the)\\s+"), "").trim()
+    private fun clean(name: String) = name.lowercase().replace("'", "").replace("’", "").replace(Regex("^(my|the)\\s+"), "").trim()
 
     private fun load(): JSONObject = runCatching { JSONObject(prefs().getString("places", "{}") ?: "{}") }.getOrDefault(JSONObject())
 
