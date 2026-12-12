@@ -646,7 +646,7 @@ class MapScene(
         }
         // Zoom out as speed rises: close on streets, wide on the highway.
         val mph = maxOf(NavEngine.currentSpeed * 2.237, (NavEngine.speedLimit ?: 0).toDouble())
-        val target = driveZoom - 3.8 * ((mph - 30.0) / 35.0).coerceIn(0.0, 1.0)
+        val target = driveZoom - 2.3 * ((mph - 35.0) / 35.0).coerceIn(0.0, 1.0)
         driveBase += (target - driveBase) * 0.05
         // Lane-level zoom only for the last stretch before a junction or exit.
         val step = if (NavEngine.nearJunction) 0.03 else -0.025
