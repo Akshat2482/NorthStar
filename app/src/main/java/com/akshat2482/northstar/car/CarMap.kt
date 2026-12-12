@@ -128,6 +128,9 @@ class CarMap(
     private fun placeSpeed() {
         val speedCard = speed ?: return
         val laneCard = lanes ?: return
+        // The map buttons appear at the right edge; the speed boxes stay out of their way.
+        val buttonsShown = !visible.isEmpty && visible.right < width - (40 * speedCard.resources.displayMetrics.density)
+        speedCard.alpha = if (buttonsShown) 0f else 1f
         val margin = (12 * speedCard.resources.displayMetrics.density).toInt()
         val right = if (visible.isEmpty) margin else (width - visible.right).coerceAtLeast(0) + margin
         (speedCard.layoutParams as? FrameLayout.LayoutParams)?.let {
@@ -168,6 +171,7 @@ class CarMap(
 
     override fun onDriveChanged() {
         scene?.render()
+        placeSpeed()
         speed?.show(
             if (NavEngine.driving) Math.round(NavEngine.currentSpeed * 2.23694).toInt() else null,
             NavEngine.speedLimit,
@@ -185,7 +189,7 @@ class CarMap(
         }
         // The lane card is the backup for when the map can't draw the lanes itself.
         val guidance = NavEngine.guidance
-        val onMap = false
+        val onMap = true // lane guidance is switched off for now
         lanes?.show(
             if (NavEngine.driving && guidance != null && guidance.distanceToNext <= 600 && !onMap)
                 guidance.nextStep?.lanes.orEmpty() else emptyList(),

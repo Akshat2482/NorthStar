@@ -35,7 +35,7 @@ class CarSpeed(context: Context) : LinearLayout(context) {
             orientation = VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             gravity = Gravity.CENTER
-            minimumWidth = dp(62)
+            minimumWidth = dp(72)
             minimumHeight = dp(84)
             setPadding(dp(8), dp(8), dp(8), dp(8))
             addView(speed)
@@ -50,6 +50,7 @@ class CarSpeed(context: Context) : LinearLayout(context) {
             orientation = VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             minimumWidth = dp(72)
+            minimumHeight = dp(84)
             setPadding(dp(8), dp(8), dp(8), dp(8))
             addView(text(11f, Color.BLACK).apply { text = "SPEED" })
             addView(text(11f, Color.BLACK).apply { text = "LIMIT" })
@@ -58,7 +59,7 @@ class CarSpeed(context: Context) : LinearLayout(context) {
             visibility = GONE
         }
         addView(speedBox)
-        addView(sign, LayoutParams(-2, -2).apply { leftMargin = dp(10) })
+        addView(sign, LayoutParams(-2, -2).apply { leftMargin = -dp(1) })
         visibility = GONE
     }
 

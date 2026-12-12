@@ -90,7 +90,7 @@ class GlowView(context: Context) : View(context) {
         matrix.setRotate(spin, width / 2f, height / 2f)
         arc.setLocalMatrix(matrix)
         rim.shader = arc
-        val reach = (14f + shown * 34f) * d
+        val reach = minOf(width, height) * (0.018f + shown * 0.03f)
         val layers = 18
         for (i in 0 until layers) {
             val f = i / (layers - 1f)
