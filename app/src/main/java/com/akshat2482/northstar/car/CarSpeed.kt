@@ -40,11 +40,7 @@ class CarSpeed(context: Context) : LinearLayout(context) {
             setPadding(dp(8), dp(8), dp(8), dp(8))
             addView(speed)
             addView(text(11f, Color.parseColor("#5f6368")).apply { text = "MPH" })
-            background = GradientDrawable().apply {
-                setColor(Color.WHITE)
-                cornerRadius = dp(10).toFloat()
-                setStroke(dp(2), Color.parseColor("#d0d3d6"))
-            }
+            background = signPlate()
         }
         sign.apply {
             orientation = VERTICAL
@@ -58,8 +54,8 @@ class CarSpeed(context: Context) : LinearLayout(context) {
             background = signPlate()
             visibility = GONE
         }
-        addView(speedBox)
-        addView(sign, LayoutParams(-2, -2).apply { leftMargin = -dp(1) })
+        addView(speedBox, LayoutParams(dp(72), dp(84)))
+        addView(sign, LayoutParams(dp(72), dp(84)).apply { leftMargin = -dp(3) })
         visibility = GONE
     }
 

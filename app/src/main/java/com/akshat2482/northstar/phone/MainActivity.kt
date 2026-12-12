@@ -817,7 +817,7 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
             progressText?.text = "${formatDistance(guidance.remainingMeters)} remaining"
             progressBar?.progress = if (guidance.metrics.total > 0) (1000 * guidance.progress / guidance.metrics.total).toInt() else 0
         }
-        speedCard.visibility = if (engine.driving) View.VISIBLE else View.GONE
+        speedCard.visibility = if (engine.driving && !carConnected) View.VISIBLE else View.GONE
         val warning = if (engine.driving) engine.upcomingHazard() else null
         hazardCard.visibility = if (warning != null) View.VISIBLE else View.GONE
         if (warning != null) {
@@ -829,7 +829,7 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
             val mph = Math.round(engine.currentSpeed * 2.23694).toString()
             if (speedText.text != mph) speedText.text = mph
             val limit = engine.speedLimit
-            limitCard.visibility = if (limit != null) View.VISIBLE else View.GONE
+            limitCard.visibility = if (limit != null && !carConnected) View.VISIBLE else View.GONE
             if (limit != null) {
                 if (limitText.text != limit.toString()) limitText.text = limit.toString()
                 val over = Math.round(engine.currentSpeed * 2.23694) > limit
