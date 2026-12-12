@@ -1,7 +1,5 @@
 package com.akshat2482.northstar.phone
 
-import com.akshat2482.northstar.Perf
-
 import com.akshat2482.northstar.assistant.Assistant
 import com.akshat2482.northstar.assistant.AssistantOverlay
 
@@ -118,10 +116,9 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
         super.onCreate(savedInstanceState)
         NavEngine.init(this)
         MapboxOptions.accessToken = BuildConfig.MAPBOX_TOKEN
-        Perf.init(applicationContext)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         build()
-        if (savedInstanceState == null && !Perf.lite) { // not on rotation, only a fresh start
+        if (savedInstanceState == null) { // not on rotation, only a fresh start
             splash = SplashView(this).also { addContentView(it, ViewGroup.LayoutParams(-1, -1)) }
         }
         setUpMap()
@@ -148,7 +145,6 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
             if (wide) marginRight = dp(92).toFloat() else marginLeft = dp(92).toFloat()
         }
 
-        map.setMaximumFps(Perf.fps)
         map.setCamera(CameraOptions.Builder().center(NavEngine.mapCenter.toPoint()).zoom(13.2).build())
         map.subscribeMapLoadingError {
             if (scene == null) status.text = "MAP UNAVAILABLE"
@@ -1066,24 +1062,16 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
     private fun askAssistantKey() {
         val brain = EditText(this).apply { hint = "Groq key (gsk_...)"; setText(Assistant.key); setSingleLine() }
         val voice = EditText(this).apply { hint = "ElevenLabs key (optional, for a nicer voice)"; setText(Assistant.voiceKey); setSingleLine() }
-        val speed = Spinner(this).apply {
-            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
-                listOf("Performance: Auto", "Performance: Lite (smoother)", "Performance: Full (3D)"))
-            setSelection(Perf.modeIndex)
-        }
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), 0)
-            addView(brain); addView(voice); addView(speed)
+            addView(brain); addView(voice)
         }
         android.app.AlertDialog.Builder(this)
-            .setTitle("Settings")
+            .setTitle("Assistant keys")
             .setMessage("Groq (free, console.groq.com) powers the assistant. ElevenLabs (free tier, elevenlabs.io) gives it a natural voice; leave it empty to use the phone's voice. Keys stay on this device only.")
             .setView(box)
             .setPositiveButton("Save") { _, _ ->
-                val changed = speed.selectedItemPosition != Perf.modeIndex
-                Perf.setMode(this, speed.selectedItemPosition)
-                if (changed) Toast.makeText(this, "Restart the app to apply the performance mode", Toast.LENGTH_LONG).show()
                 Assistant.saveKeys(brain.text.toString(), voice.text.toString())
                 if (Assistant.hasKey) Assistant.activate()
             }

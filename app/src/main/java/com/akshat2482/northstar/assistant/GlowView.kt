@@ -58,7 +58,7 @@ class GlowView(context: Context) : View(context) {
         sweep.setLocalMatrix(matrix)
         paint.shader = sweep
         val reach = (14f + shown * 46f) * resources.displayMetrics.density / 2.6f
-        val layers = if (com.akshat2482.northstar.Perf.lite) 6 else 14
+        val layers = 14
         for (i in 0 until layers) {
             val f = i / (layers - 1f)
             val inset = f * reach
