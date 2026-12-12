@@ -15,7 +15,7 @@ android {
         targetSdk = 36
         // Play needs a higher number on every upload.
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 1
-        versionName = "1.0"
+        versionName = "1.0.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
         buildConfigField("String", "MAPBOX_TOKEN", "\"${System.getenv("MAPBOX_TOKEN") ?: ""}\"")
     }
 
@@ -29,6 +29,8 @@ android {
     }
 
     buildTypes {
+        // A fixed key lets each new build install over the last one (needed for Obtainium updates).
+        debug { if (keystore != null) signingConfig = signingConfigs.getByName("release") }
         release {
             isMinifyEnabled = false
             if (keystore != null) signingConfig = signingConfigs.getByName("release")

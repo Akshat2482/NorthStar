@@ -8,6 +8,12 @@ concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: write
+
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -30,6 +36,12 @@ jobs:
             echo "::error::Add a MAPBOX_TOKEN repository secret (your public pk. token), then re-run."
             exit 1
           fi
+      - name: Load signing key
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/northstar.jks"
+            echo "KEYSTORE_FILE=$RUNNER_TEMP/northstar.jks" >> "$GITHUB_ENV"
+          fi
       - name: Test and build APK
         run: gradle testDebugUnitTest assembleDebug --stacktrace
       - uses: actions/upload-artifact@v4
@@ -46,3 +58,21 @@ jobs:
         with:
           name: northstar-play-bundle
           path: app/build/outputs/bundle/release/app-release.aab
+      - name: Publish release for Obtainium
+        if: github.ref == 'refs/heads/claude/dev' || github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk Northstar-Drive.apk
+          gh release create "v1.0.${{ github.run_number }}" Northstar-Drive.apk \
+            --title "Northstar Drive 1.0.${{ github.run_number }}" \
+            --notes "${{ github.event.head_commit.message }}" --target "${{ github.sha }}"
+      - name: Publish release for Obtainium
+        if: env.KEYSTORE_BASE64 != '' && (github.ref == 'refs/heads/claude/dev' || github.ref == 'refs/heads/main')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk Northstar-Drive.apk
+          gh release create "v1.0.${{ github.run_number }}" Northstar-Drive.apk \
+            --title "Northstar Drive 1.0.${{ github.run_number }}" \
+            --notes "Automatic build from ${{ github.ref_name }}" --target "${{ github.sha }}"
