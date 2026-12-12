@@ -71,13 +71,18 @@ object Assistant {
         if (::app.isInitialized) return
         app = context.applicationContext
         key = prefs().getString("groq_key", "") ?: ""
+        voiceKey = prefs().getString("eleven_key", "") ?: ""
     }
 
     private fun prefs() = app.getSharedPreferences("northstar", Context.MODE_PRIVATE)
 
-    fun saveKey(value: String) {
-        key = value.trim()
-        prefs().edit().putString("groq_key", key).apply()
+    var voiceKey: String = ""
+        private set
+
+    fun saveKeys(brain: String, voice: String) {
+        key = brain.trim()
+        voiceKey = voice.trim()
+        prefs().edit().putString("groq_key", key).putString("eleven_key", voiceKey).apply()
     }
 
     fun addListener(l: Listener) { listeners.addIfAbsent(l) }
@@ -107,6 +112,7 @@ object Assistant {
     }
 
     fun cancel() {
+        stopVoice()
         NavEngine.stopSpeaking()
         recognizer?.destroy(); recognizer = null
         pending = null
@@ -379,9 +385,69 @@ Trip state: $summary"""
 
     private fun reply(text: String, listenAfter: Boolean) {
         set(State.SPEAKING, text)
-        NavEngine.speak(text) {
-            if (state != State.SPEAKING) return@speak // cancelled meanwhile
-            if (listenAfter) listen() else set(State.IDLE, "")
+        val finished = {
+            if (state == State.SPEAKING) { // not cancelled meanwhile
+                if (listenAfter) listen() else set(State.IDLE, "")
+            }
+        }
+        if (voiceKey.isBlank()) return NavEngine.speak(text) { finished() }
+        speakWithEleven(text, finished) { NavEngine.speak(text) { finished() } }
+    }
+
+    private var player: android.media.MediaPlayer? = null
+    private var voiceToken = 0
+
+    private fun stopVoice() {
+        voiceToken++
+        runCatching { player?.stop() }
+        player?.release()
+        player = null
+    }
+
+    /** Speaks with ElevenLabs; [fallback] runs if the voice can't be fetched or played. */
+    private fun speakWithEleven(text: String, done: () -> Unit, fallback: () -> Unit) {
+        val token = ++voiceToken
+        network.execute {
+            val file = runCatching {
+                val connection = URL("https://api.elevenlabs.io/v1/text-to-speech/21m00Tcm4TlvDq8ikWAM?output_format=mp3_44100_64")
+                    .openConnection() as HttpURLConnection
+                connection.requestMethod = "POST"
+                connection.connectTimeout = 10000
+                connection.readTimeout = 20000
+                connection.doOutput = true
+                connection.setRequestProperty("xi-api-key", voiceKey)
+                connection.setRequestProperty("Content-Type", "application/json")
+                val body = JSONObject().put("text", text).put("model_id", "eleven_flash_v2_5")
+                connection.outputStream.use { it.write(body.toString().toByteArray()) }
+                if (connection.responseCode != 200) {
+                    connection.disconnect()
+                    throw java.io.IOException("Voice failed")
+                }
+                val out = java.io.File(app.cacheDir, "reply-$token.mp3")
+                connection.inputStream.use { input -> out.outputStream().use { input.copyTo(it) } }
+                connection.disconnect()
+                out
+            }.getOrNull()
+            main.post {
+                if (token != voiceToken || state != State.SPEAKING) { file?.delete(); return@post }
+                if (file == null) return@post fallback()
+                val p = android.media.MediaPlayer()
+                player = p
+                try {
+                    p.setAudioAttributes(
+                        android.media.AudioAttributes.Builder()
+                            .setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build(),
+                    )
+                    p.setDataSource(file.absolutePath)
+                    p.setOnCompletionListener { file.delete(); stopVoice(); done() }
+                    p.setOnErrorListener { _, _, _ -> file.delete(); stopVoice(); fallback(); true }
+                    p.setOnPreparedListener { it.start() }
+                    p.prepareAsync()
+                } catch (error: Exception) {
+                    file.delete(); stopVoice(); fallback()
+                }
+            }
         }
     }
 }

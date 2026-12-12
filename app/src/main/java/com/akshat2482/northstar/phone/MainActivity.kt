@@ -81,6 +81,7 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
     private lateinit var voiceIcon: IconView
     private lateinit var tiltButton: FrameLayout
     private lateinit var micButton: FrameLayout
+    private var assistantOverlay: AssistantOverlay? = null
     private var micAnswer: ((Boolean) -> Unit)? = null
     private lateinit var toast: TextView
     private lateinit var recenterButton: TextView
@@ -310,7 +311,8 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
         shell.addView(resultsScroll, frame(width = if (wide) 500 else -1, gravity = Gravity.CENTER_HORIZONTAL, left = 12, top = 6, right = 12))
 
         setContentView(root)
-        addContentView(AssistantOverlay(this), android.view.ViewGroup.LayoutParams(-1, -1))
+        assistantOverlay = AssistantOverlay(this)
+        addContentView(assistantOverlay, android.view.ViewGroup.LayoutParams(-1, -1))
         Assistant.init(applicationContext)
         Assistant.phoneHost = object : Assistant.Host {
             override fun requestMic(done: (Boolean) -> Unit) {
@@ -820,11 +822,11 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
             if (it.text != note) it.text = note
         }
         val carMode = carConnected && engine.driving
-        // While the assistant is active the map stays visible behind the glow, even in car mode.
-        val assistantOn = Assistant.state != Assistant.State.IDLE
-        carOverlay.visibility = if (carMode && !assistantOn) View.VISIBLE else View.GONE
-        mapView.visibility = if (carMode && !assistantOn) View.INVISIBLE else View.VISIBLE
-        if (carMode && !assistantOn) {
+        carOverlay.visibility = if (carMode) View.VISIBLE else View.GONE
+        mapView.visibility = if (carMode) View.INVISIBLE else View.VISIBLE
+        // With the car connected the assistant shows on the car screen only; the phone keeps just the steps.
+        assistantOverlay?.visibility = if (carMode) View.GONE else View.VISIBLE
+        if (carMode) {
             if (guidance != null) updateCarOverlay(guidance)
         } else {
             carStepShown = -1
@@ -1035,17 +1037,19 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
     }
 
     private fun askAssistantKey() {
-        val input = EditText(this).apply {
-            hint = "gsk_..."
-            setText(Assistant.key)
-            setSingleLine()
+        val brain = EditText(this).apply { hint = "Groq key (gsk_...)"; setText(Assistant.key); setSingleLine() }
+        val voice = EditText(this).apply { hint = "ElevenLabs key (optional, for a nicer voice)"; setText(Assistant.voiceKey); setSingleLine() }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(brain); addView(voice)
         }
         android.app.AlertDialog.Builder(this)
-            .setTitle("Assistant key")
-            .setMessage("Paste a free Groq API key (console.groq.com, then API Keys). It stays on this device only.")
-            .setView(input)
+            .setTitle("Assistant keys")
+            .setMessage("Groq (free, console.groq.com) powers the assistant. ElevenLabs (free tier, elevenlabs.io) gives it a natural voice; leave it empty to use the phone's voice. Keys stay on this device only.")
+            .setView(box)
             .setPositiveButton("Save") { _, _ ->
-                Assistant.saveKey(input.text.toString())
+                Assistant.saveKeys(brain.text.toString(), voice.text.toString())
                 if (Assistant.hasKey) Assistant.activate()
             }
             .setNegativeButton("Cancel", null)
@@ -1078,7 +1082,6 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
     override fun onStart() {
         super.onStart()
         mapView.onStart()
-        Assistant.addListener(assistantListener)
         NavEngine.addListener(this)
         NavEngine.attach()
         shownKey = ""
@@ -1090,10 +1093,7 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
         NavEngine.startLocation() // also runs after the permission dialog closes
     }
 
-    private val assistantListener = Assistant.Listener { runOnUiThread { onDriveChanged() } }
-
     override fun onStop() {
-        Assistant.removeListener(assistantListener)
         NavEngine.removeListener(this)
         NavEngine.detach()
         mapView.onStop()
