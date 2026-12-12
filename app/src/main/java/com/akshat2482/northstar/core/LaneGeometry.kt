@@ -82,6 +82,39 @@ object LaneGeometry {
         return out
     }
 
+    /** [points] with extra points so no two are more than [step] metres apart. */
+    fun densify(points: List<LngLat>, step: Double = 4.0): List<LngLat> {
+        if (points.size < 2) return points
+        val out = ArrayList<LngLat>()
+        for (i in 0 until points.size - 1) {
+            val a = points[i]; val b = points[i + 1]
+            val pieces = maxOf(1, Math.ceil(distanceBetween(a, b) / step).toInt())
+            for (k in 0 until pieces) {
+                val t = k.toDouble() / pieces
+                out += LngLat(a.lng + (b.lng - a.lng) * t, a.lat + (b.lat - a.lat) * t)
+            }
+        }
+        out += points.last()
+        return out
+    }
+
+    /** Moves each point sideways (positive = to the right of travel) by its own distance in [meters]. */
+    fun offsetEach(points: List<LngLat>, meters: List<Double>): List<LngLat> {
+        if (points.size < 2) return points
+        val ky = 111320.0
+        val kx = 111320.0 * maxOf(0.01, Math.cos(Math.toRadians(points[0].lat)))
+        return points.indices.map { i ->
+            val a = points[maxOf(0, i - 1)]
+            val b = points[minOf(points.size - 1, i + 1)]
+            val dx = (b.lng - a.lng) * kx
+            val dy = (b.lat - a.lat) * ky
+            val len = Math.hypot(dx, dy)
+            val m = meters[i]
+            if (len < 1e-6 || m == 0.0) points[i]
+            else LngLat(points[i].lng + dy / len * m / kx, points[i].lat - dx / len * m / ky)
+        }
+    }
+
     /** The outline of the road's paved width as a closed ring, for painting the surface. */
     fun surface(road: RoadWay): List<LngLat> {
         if (road.points.size < 2) return emptyList()

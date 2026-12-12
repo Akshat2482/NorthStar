@@ -104,6 +104,7 @@ object NavEngine {
     /** The lanes of the coming turn and where along the route it is, for highlighting the ones to use. */
     var junctionLanes: List<Lane> = emptyList(); private set
     var junctionEnd = 0.0; private set
+    var junctionModifier: String? = null; private set
     /** Speed cameras along the route from OpenStreetMap. */
     private var cameraHazards: List<Hazard> = emptyList()
     private val spokenHazards = HashSet<String>()
@@ -198,7 +199,8 @@ object NavEngine {
         val end = current.progress + current.distanceToNext
         junctionLanes = step.lanes
         junctionEnd = end
-        junctionFrom = maxOf(0.0, end - 100)
+        junctionModifier = step.maneuver.modifier
+        junctionFrom = maxOf(0.0, end - 150)
         junctionTo = end + 60
         junctionUse = listOf(current.metrics.slice(junctionFrom, junctionTo))
         laneStatus = "LANES: ${step.lanes.size} (MAPBOX HD ROADS)"

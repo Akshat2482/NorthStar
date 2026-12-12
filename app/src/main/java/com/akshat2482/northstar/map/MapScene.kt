@@ -4,9 +4,10 @@ import android.os.SystemClock
 import com.akshat2482.northstar.Mode
 import com.akshat2482.northstar.NavEngine
 import com.akshat2482.northstar.core.LaneArrow
-import com.akshat2482.northstar.core.LaneGeometry
 import com.akshat2482.northstar.core.LaneLine
+import com.akshat2482.northstar.core.LaneGeometry
 import com.akshat2482.northstar.core.LngLat
+import com.akshat2482.northstar.core.distanceBetween
 import com.akshat2482.northstar.core.TurnCamera
 import com.akshat2482.northstar.core.normalizeBearing
 import com.akshat2482.northstar.core.offsetPoint
@@ -98,6 +99,7 @@ class MapScene(
     private var settleUntil = 0L
     private var wasDriving = false
     private var drawnLanes = -1
+    private var drawnZone = 0
     private var drawnLaneProgress = -1.0
     private var junctionBlend = 0.0 // 0 normal driving view, 1 close lane-level view
     private var junctionOffset = 0.0 // zoom added by the junction view this frame
@@ -267,7 +269,7 @@ class MapScene(
             minZoom(15.5)
             lineColor("#8fd0ff")
             lineOpacity(0.95)
-            lineWidth(9.0)
+            lineWidth(8.0)
             lineEmissiveStrength(1.0)
             lineCap(LineCap.ROUND)
             lineJoin(LineJoin.ROUND)
@@ -430,19 +432,58 @@ class MapScene(
         }
     }
 
-    private fun setRoute(points: List<LngLat>, congestion: List<String>) {
+    /** Draws the route in its traffic colours, leaving out the stretch [cutFrom]..[cutTo] (route metres) when given. */
+    private fun setRoute(
+        points: List<LngLat>, congestion: List<String>,
+        startDistance: Double = 0.0, cutFrom: Double = -1.0, cutTo: Double = -1.0,
+    ) {
         val features = ArrayList<Feature>()
+        val at = DoubleArray(points.size)
+        at[0] = startDistance
+        for (i in 1 until points.size) at[i] = at[i - 1] + distanceBetween(points[i - 1], points[i])
+        fun cut(i: Int) = cutFrom >= 0 && at[i + 1] > cutFrom && at[i] < cutTo
         var start = 0
         while (start < points.size - 1) {
+            if (cut(start)) { start++; continue }
             val label = congestion.getOrNull(start) ?: "low"
             var end = start + 1
-            while (end < points.size - 1 && (congestion.getOrNull(end) ?: "low") == label) end++
+            while (end < points.size - 1 && !cut(end) && (congestion.getOrNull(end) ?: "low") == label) end++
             features += Feature.fromGeometry(
                 LineString.fromLngLats(points.subList(start, end + 1).map { Point.fromLngLat(it.lng, it.lat) }),
             ).also { it.addStringProperty("congestion", label) }
             start = end
         }
         sources.getValue("ns-route").featureCollection(FeatureCollection.fromFeatures(features))
+    }
+
+    /**
+     * The path through the next turn: the route itself, slid over into the lane to use, lit in light blue,
+     * then eased back to the road once the turn is made.
+     */
+    private fun lanePath(guidance: com.akshat2482.northstar.core.Guidance): List<LngLat> {
+        val end = engine().junctionEnd
+        val from = maxOf(guidance.progress, end - 150)
+        val raw = LaneGeometry.densify(guidance.metrics.slice(from, end + 60), 4.0)
+        val lanes = engine().junctionLanes
+        val valid = lanes.withIndex().filter { it.value.valid }.map { it.index }
+        var full = 0.0
+        if (valid.isNotEmpty()) {
+            val modifier = engine().junctionModifier ?: ""
+            val pick = when {
+                modifier.contains("left") -> valid.first()
+                modifier.contains("right") -> valid.last()
+                else -> valid[valid.size / 2]
+            }
+            full = LaneGeometry.laneShift(pick, lanes.size, laneOneway ?: false)
+        }
+        var d = from
+        val shifts = raw.indices.map { i ->
+            if (i > 0) d += distanceBetween(raw[i - 1], raw[i])
+            val rampIn = ((d - (end - 150)) / 40.0).coerceIn(0.0, 1.0)
+            val rampOut = ((end + 15 - d) / 40.0).coerceIn(0.0, 1.0)
+            full * minOf(rampIn, rampOut)
+        }
+        return LaneGeometry.offsetEach(raw, shifts)
     }
 
     private fun setLines(source: String, lines: List<List<LngLat>>) {
@@ -462,6 +503,7 @@ class MapScene(
             setLines("ns-alternatives", if (driving) emptyList() else
                 engine.routes.filterIndexed { i, _ -> i != engine.selected }.map { it.points })
             engine.route?.let { setRoute(it.points, it.congestion) } ?: setLines("ns-route", emptyList())
+            drawnZone = -1
             setPoint("ns-destination", engine.destination?.point)
             sources.getValue("ns-route-signals").featureCollection(FeatureCollection.fromFeatures(
                 engine.route?.signals.orEmpty().map { Feature.fromGeometry(it.toPoint()) }))
@@ -469,13 +511,20 @@ class MapScene(
         val guidance = engine.guidance
         // Close in, redraw every metre so no path is left behind the arrow; far out, every few metres.
         val step = if (map.cameraState.zoom > 17.0) 0.6 else 4.0
+        // When the lane path takes over a stretch of the route, the route is left out there so there is one path only.
+        val zoneOn = engine.showLanes && engine.hasLaneUse
+        val zoneKey = if (zoneOn) engine.junctionVersion + 1 else 0
+        if (zoneKey != drawnZone) { drawnZone = zoneKey; drawnProgress = -1.0 }
         if (driving && guidance != null && guidance.progress - drawnProgress >= step) {
             drawnProgress = guidance.progress
             val ahead = if (map.cameraState.zoom > 17.0)
                 guidance.metrics.slice(guidance.progress, minOf(guidance.metrics.total, guidance.progress + 2500.0))
             else guidance.metrics.remainingFrom(guidance.progress)
             val skipped = (guidance.pose.segmentEnd - 1).coerceAtLeast(0)
-            setRoute(ahead, guidance.route.congestion.drop(skipped))
+            setRoute(
+                ahead, guidance.route.congestion.drop(skipped), guidance.progress,
+                if (zoneOn) engine.junctionFrom else -1.0, if (zoneOn) engine.junctionTo else -1.0,
+            )
         }
 
         val laneKey = engine.junctionVersion * 2 + if (engine.showLanes) 1 else 0
@@ -483,9 +532,7 @@ class MapScene(
             if (laneKey != drawnLanes || guidance.progress - drawnLaneProgress >= 0.6) {
                 drawnLanes = laneKey
                 drawnLaneProgress = guidance.progress
-                val from = maxOf(guidance.progress, engine.junctionFrom)
-                setLines("ns-lane-use", listOf(guidance.metrics.slice(from, engine.junctionTo)))
-                setLines("ns-lane-band", laneBands(guidance))
+                setLines("ns-lane-use", listOf(lanePath(guidance)))
             }
             checkRoadDirection(guidance)
         } else if (laneKey != drawnLanes) {
