@@ -125,3 +125,22 @@ class TurnCamera(var bearing: Double = 0.0) {
         return bearing
     }
 }
+
+/** Shortest distance in metres from [p] to the polyline [line]. */
+fun distanceToLine(p: LngLat, line: List<LngLat>): Double {
+    if (line.size < 2) return Double.MAX_VALUE
+    val kx = METERS_PER_DEGREE * cos(Math.toRadians(p.lat))
+    var best = Double.MAX_VALUE
+    for (i in 0 until line.size - 1) {
+        val ax = (line[i].lng - p.lng) * kx
+        val ay = (line[i].lat - p.lat) * METERS_PER_DEGREE
+        val bx = (line[i + 1].lng - p.lng) * kx
+        val by = (line[i + 1].lat - p.lat) * METERS_PER_DEGREE
+        val dx = bx - ax
+        val dy = by - ay
+        val len2 = dx * dx + dy * dy
+        val t = if (len2 == 0.0) 0.0 else ((-ax * dx - ay * dy) / len2).coerceIn(0.0, 1.0)
+        best = min(best, hypot(ax + t * dx, ay + t * dy))
+    }
+    return best
+}

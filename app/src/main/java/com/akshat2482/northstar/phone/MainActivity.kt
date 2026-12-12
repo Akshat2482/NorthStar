@@ -157,6 +157,19 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
         watchTouches()
         mapView.gestures.addOnMapClickListener { point ->
             hideSearch()
+            if (!NavEngine.driving && NavEngine.routes.size > 1) {
+                // Tapping next to another route picks it.
+                val tapped = point.toLngLat()
+                val metersPerPixel = 78271.5 * Math.cos(Math.toRadians(tapped.lat)) / Math.pow(2.0, map.cameraState.zoom)
+                val limit = 28 * resources.displayMetrics.density * metersPerPixel
+                val distances = NavEngine.routes.map { distanceToLine(tapped, it.points) }
+                val nearest = distances.indices.minByOrNull { distances[it] }
+                if (nearest != null && nearest != NavEngine.selected && distances[nearest] < limit &&
+                    distances[nearest] < distances[NavEngine.selected] - 1) {
+                    NavEngine.select(nearest)
+                    return@addOnMapClickListener true
+                }
+            }
             if (!NavEngine.driving) {
                 map.queryRenderedFeatures(
                     RenderedQueryGeometry(map.pixelForCoordinate(point)),
@@ -549,7 +562,7 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
 
     private fun renderBody() {
         val engine = NavEngine
-        val key = "${engine.routeVersion}/${engine.mode}/${engine.routing}/${engine.routeError}"
+        val key = "${engine.routeVersion}/${engine.mode}/${engine.routing}/${engine.routeError}/$carConnected"
         if (key == shownKey) return
         shownKey = key
         panelBody.removeAllViews()
@@ -648,22 +661,32 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
         }, linear(height = 34, left = 18, right = 18, bottom = 8))
 
         if (engine.routes.size > 1 && !engine.driving) {
-            val options = row()
+            val fastest = engine.routes[0].duration
             engine.routes.forEachIndexed { index, item ->
                 val chosen = index == engine.selected
-                options.addView(label(
-                    "${if (index == 0) "Fastest" else "Alternate"} · ${formatDuration(item.duration)}", 10f,
-                    if (chosen) Palette.color("#f3dfe0") else Palette.SOFT,
+                val via = item.steps.filter { it.name.isNotBlank() }.maxByOrNull { it.distance }?.name
+                val extra = Math.round((item.duration - fastest) / 60.0).toInt()
+                val title = (if (index == 0) "Fastest" else "Alternate $index") + (if (via != null) " · via $via" else "")
+                panelBody.addView(row(
+                    column(
+                        label(title, 11f, if (chosen) Palette.color("#f3dfe0") else Palette.color("#d3d6d9"), singleLine = true),
+                        label(formatDistance(item.distance) + if (chosen) " · selected" else " · tap to use", 9f, Palette.MUTED, mono = true)
+                            .apply { layoutParams = linear(top = 3) },
+                    ).apply { layoutParams = linear(0, weight = 1f) },
+                    column(
+                        label(formatDuration(item.duration), 13f, Palette.TEXT, bold = true),
+                        label(if (index == 0) "fastest" else if (extra <= 0) "same time" else "+$extra min", 9f, Palette.MUTED, mono = true)
+                            .apply { layoutParams = linear(top = 3) },
+                    ),
                 ).apply {
                     background = clickable(
                         Palette.color(if (chosen) "#34191b" else "#171a1e"),
                         Palette.color(if (chosen) "#9c3438" else "#33383d"), 4,
                     )
-                    pad(this, 9, 8)
+                    pad(this, 12, 9)
                     setOnClickListener { engine.select(index) }
-                }, linear(-2, right = 6))
+                }, linear(left = 18, right = 18, bottom = 6))
             }
-            panelBody.addView(HorizontalScrollView(this).apply { addView(options) }, linear(left = 18, right = 18, bottom = 8))
         }
 
         // Buttons sit above the step list so they stay in reach on a short sheet.
@@ -674,7 +697,7 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
             panelBody.addView(action(if (previewing) "Stop preview" else "Preview drive", "#202429", "#474d53") {
                 if (previewing) engine.stop() else { engine.startSimulation(); if (!wide) setCollapsed(true) }
             })
-            if (!previewing) panelBody.addView(action("▶  Start navigation", "#e82127", "#e82127") {
+            if (!previewing) panelBody.addView(action(if (carConnected) "▶  Start in Auto" else "▶  Start navigation", "#e82127", "#e82127") {
                 engine.startNavigation()
                 if (!wide && engine.mode == Mode.NAVIGATING) setCollapsed(true)
             })
