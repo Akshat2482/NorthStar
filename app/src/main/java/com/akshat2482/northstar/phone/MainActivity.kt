@@ -516,7 +516,12 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
         micButton = button(icon(Icons.MIC), "Assistant") { Assistant.activate() }
         micButton.setOnLongClickListener { askAssistantKey(); true }
         tiltButton = button(icon(Icons.TILT), "3D buildings and terrain") {
-            scene?.let { it.adjust(tilt = if (it.tilted) 0.0 else 62.0) }
+            scene?.let {
+                // While driving, remember the choice so recentering keeps the same view.
+                val to3d = if (NavEngine.driving) it.flat else !it.tilted
+                it.flat = !to3d
+                if (!NavEngine.driving || !it.following) it.adjust(tilt = if (to3d) 62.0 else 0.0)
+            }
         }
         return column(
             micButton,
