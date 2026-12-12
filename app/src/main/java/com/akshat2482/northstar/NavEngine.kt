@@ -308,6 +308,7 @@ object NavEngine {
     fun init(context: Context) {
         if (::app.isInitialized) return
         app = context.applicationContext
+        Perf.init(app)
         tts = TextToSpeech(app) { status -> ttsReady = status == TextToSpeech.SUCCESS }
         tts?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {}
@@ -488,7 +489,7 @@ object NavEngine {
                 return
             }
             changed()
-            main.postDelayed(this, 33)
+            main.postDelayed(this, Perf.tickMs)
         }
     }
 
@@ -522,7 +523,7 @@ object NavEngine {
                 displayHeading = smoothBearing(displayHeading, heading, 0.25)
                 changed()
             }
-            main.postDelayed(this, 33)
+            main.postDelayed(this, Perf.tickMs)
         }
     }
 

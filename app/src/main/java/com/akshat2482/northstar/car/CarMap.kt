@@ -71,6 +71,7 @@ class CarMap(
         val screen = Presentation(context, display.display)
         MapboxOptions.accessToken = BuildConfig.MAPBOX_TOKEN
         val view = MapView(screen.context, MapInitOptions(screen.context, textureView = true, styleUri = null))
+        view.mapboxMap.setMaximumFps(com.akshat2482.northstar.Perf.fps)
         view.setViewTreeLifecycleOwner(owner) // a Presentation has none of its own
         val speedCard = CarSpeed(screen.context)
         val laneCard = CarLanes(screen.context)

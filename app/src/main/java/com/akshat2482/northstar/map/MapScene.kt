@@ -3,6 +3,7 @@ package com.akshat2482.northstar.map
 import android.os.SystemClock
 import com.akshat2482.northstar.Mode
 import com.akshat2482.northstar.NavEngine
+import com.akshat2482.northstar.Perf
 import com.akshat2482.northstar.core.LaneArrow
 import com.akshat2482.northstar.core.LaneLine
 import com.akshat2482.northstar.core.LaneGeometry
@@ -118,13 +119,17 @@ class MapScene(
         config("lightPreset", com.mapbox.bindgen.Value.valueOf("night"))
         config("showPointOfInterestLabels", com.mapbox.bindgen.Value.valueOf(false))
         config("showTransitLabels", com.mapbox.bindgen.Value.valueOf(false))
+        if (Perf.lite) {
+            config("show3dObjects", com.mapbox.bindgen.Value.valueOf(false)) // flat buildings, no trees or landmarks
+            config("showLandmarkIcons", com.mapbox.bindgen.Value.valueOf(false))
+        }
         style.addImage("ns-origin", Markers.origin(density))
         style.addImage("ns-destination", Markers.destination(density))
         style.addImage("ns-location", Markers.location(density))
         style.addImage("ns-vehicle", Markers.vehicle(density))
         style.addImage("ns-signal", Markers.signal(density))
         sources.values.forEach { style.addSource(it) }
-        addTerrain()
+        if (!Perf.lite) addTerrain()
         style.addSource(vectorSource("ns-streets") { url("mapbox://mapbox.mapbox-streets-v8") })
         addLaneLines()
         // Other routes you could take, in light cyan; the chosen route is drawn over them.
@@ -549,7 +554,7 @@ class MapScene(
         if (driving != wasDriving) {
             wasDriving = driving
             // Hills are kept low while driving so roads read as flat; full height when browsing.
-            style.setTerrain(terrain("ns-dem") { exaggeration(if (driving) 0.3 else 1.15) })
+            if (!Perf.lite) style.setTerrain(terrain("ns-dem") { exaggeration(if (driving) 0.3 else 1.15) })
             if (driving) {
                 savedCamera = currentCamera()
                 following = true
