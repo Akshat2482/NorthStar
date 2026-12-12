@@ -820,9 +820,11 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
             if (it.text != note) it.text = note
         }
         val carMode = carConnected && engine.driving
-        carOverlay.visibility = if (carMode) View.VISIBLE else View.GONE
-        mapView.visibility = if (carMode) View.INVISIBLE else View.VISIBLE
-        if (carMode) {
+        // While the assistant is active the map stays visible behind the glow, even in car mode.
+        val assistantOn = Assistant.state != Assistant.State.IDLE
+        carOverlay.visibility = if (carMode && !assistantOn) View.VISIBLE else View.GONE
+        mapView.visibility = if (carMode && !assistantOn) View.INVISIBLE else View.VISIBLE
+        if (carMode && !assistantOn) {
             if (guidance != null) updateCarOverlay(guidance)
         } else {
             carStepShown = -1
@@ -1076,6 +1078,7 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
     override fun onStart() {
         super.onStart()
         mapView.onStart()
+        Assistant.addListener(assistantListener)
         NavEngine.addListener(this)
         NavEngine.attach()
         shownKey = ""
@@ -1087,7 +1090,10 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
         NavEngine.startLocation() // also runs after the permission dialog closes
     }
 
+    private val assistantListener = Assistant.Listener { runOnUiThread { onDriveChanged() } }
+
     override fun onStop() {
+        Assistant.removeListener(assistantListener)
         NavEngine.removeListener(this)
         NavEngine.detach()
         mapView.onStop()

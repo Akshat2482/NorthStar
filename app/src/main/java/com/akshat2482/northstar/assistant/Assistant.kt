@@ -223,7 +223,7 @@ object Assistant {
     private fun think(text: String, summary: String): Intent2 {
         val system = """You are the voice assistant inside a car navigation app. Reply with one JSON object only:
 {"say": string, "action": string, "query": string}
-"say" is a short spoken reply (max 20 words) for actions that need no search; keep it natural.
+"say" is the spoken reply. Keep it short and natural: one or two sentences, under 45 words.
 "action" is exactly one of:
 - "navigate": go to a place; "query" is the place name or address as spoken.
 - "add_stop": add a stop on the way (gas, food, coffee, a store); "query" is what to search for, with the brand if named, e.g. "Costco gas station".
@@ -233,8 +233,8 @@ object Assistant {
 - "view_2d", "view_3d": switch map view.
 - "recenter": return the map to the car.
 - "zoom_in", "zoom_out": zoom the map.
-- "none": just answer the question in "say" using the trip state below (ETA, distance left, next turn, speed, limit) or chat briefly.
-Use "" for query when not needed. Never invent places or traffic you were not told about.
+- "none": answer in "say". You can answer ANY question, not just driving ones: general knowledge, maths, conversions, definitions, advice, small talk, jokes. For trip questions (ETA, distance left, next turn, speed, limit) use the trip state below.
+Use "" for query when not needed. Never invent places, traffic or trip details you were not told about; for facts you are unsure of, say so. The user may be driving, so keep answers brief and easy to hear.
 Trip state: $summary"""
         val messages = JSONArray().put(JSONObject().put("role", "system").put("content", system))
         history.takeLast(4).forEach { (said, answer) ->
@@ -245,7 +245,7 @@ Trip state: $summary"""
         var last: Throwable? = null
         for (model in listOf("llama-3.3-70b-versatile", "llama-3.1-8b-instant")) {
             try {
-                val body = JSONObject().put("model", model).put("temperature", 0.2).put("max_tokens", 200)
+                val body = JSONObject().put("model", model).put("temperature", 0.2).put("max_tokens", 300)
                     .put("response_format", JSONObject().put("type", "json_object")).put("messages", messages)
                 val connection = URL("https://api.groq.com/openai/v1/chat/completions").openConnection() as HttpURLConnection
                 connection.requestMethod = "POST"
