@@ -31,11 +31,15 @@ class GlowView(context: Context) : View(context) {
     init { isClickable = false; isFocusable = false }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        // A bright arc that travels around the rim.
+        // Siri's colours, red included, flowing round the screen.
         sweep = SweepGradient(
             w / 2f, h / 2f,
-            intArrayOf(Color.parseColor("#ffffb0b4"), Color.parseColor("#00ff2a36"), Color.parseColor("#00ff2a36"), Color.parseColor("#ffffb0b4")),
-            floatArrayOf(0f, 0.38f, 0.66f, 1f),
+            intArrayOf(
+                Color.parseColor("#ff375f"), Color.parseColor("#ff9f0a"), Color.parseColor("#ff375f"),
+                Color.parseColor("#bf5af2"), Color.parseColor("#0a84ff"), Color.parseColor("#64d2ff"),
+                Color.parseColor("#bf5af2"), Color.parseColor("#ff375f"),
+            ),
+            null,
         )
     }
 
@@ -76,26 +80,27 @@ class GlowView(context: Context) : View(context) {
             Assistant.State.SPEAKING -> 0.55f + 0.2f * sin(t * 3f)
             Assistant.State.IDLE -> 0f
         }
-        shown += (target - shown) * (if (target > shown) 0.3f else 0.1f)
+        shown += (target - shown) * (if (target > shown) 0.3f else 0.03f)
         spin = (spin + dt * (70f + shown * 260f)) % 360f
         if (shown < 0.01f && state == Assistant.State.IDLE) { lastTime = 0L; return }
 
-        val size = (46f + shown * 120f) * d
-        // Each side swells a little out of step with the others, so the glow seems to flow round.
-        for (side in 0..3) {
-            val wave = 0.72f + 0.28f * sin(t * 2.4f + side * 1.6f + spin / 40f)
-            edge(canvas, side, size, (0.35f + shown * 0.65f) * wave)
-        }
-        paint.shader = null
+        // Dim the map a little so the glow and the words stand out, but keep it clearly visible.
+        canvas.drawColor(Color.argb((shown * 100).toInt().coerceIn(0, 100), 0, 0, 0))
 
         val arc = sweep ?: return
         matrix.setRotate(spin, width / 2f, height / 2f)
         arc.setLocalMatrix(matrix)
         rim.shader = arc
-        rim.strokeWidth = (2.5f + shown * 3f) * d
-        rim.alpha = (120 + shown * 135).toInt().coerceIn(0, 255)
-        box.set(rim.strokeWidth / 2, rim.strokeWidth / 2, width - rim.strokeWidth / 2, height - rim.strokeWidth / 2)
-        canvas.drawRoundRect(box, 26f * d / 2.6f, 26f * d / 2.6f, rim)
+        val reach = (30f + shown * 70f) * d
+        val layers = 18
+        for (i in 0 until layers) {
+            val f = i / (layers - 1f)
+            rim.strokeWidth = (3f * d) + f * reach * 0.7f
+            val inset = f * reach * 0.55f + rim.strokeWidth / 2
+            rim.alpha = ((1f - f) * (1f - f) * 255f * (0.4f + shown * 0.6f)).toInt().coerceIn(0, 255)
+            box.set(inset, inset, width - inset, height - inset)
+            canvas.drawRoundRect(box, 26f * d / 2.6f, 26f * d / 2.6f, rim)
+        }
         postInvalidateOnAnimation()
     }
 }
@@ -122,14 +127,11 @@ class AssistantOverlay(context: Context) : FrameLayout(context), Assistant.Liste
         }
         caption.apply {
             setTextColor(Color.WHITE)
-            textSize = 17f
+            textSize = 22f
             gravity = Gravity.CENTER
-            maxLines = 3
-            setPadding((20 * density).toInt(), (12 * density).toInt(), (20 * density).toInt(), (12 * density).toInt())
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#e6000000")); cornerRadius = 22 * density
-                setStroke((1.5f * density).toInt(), Color.parseColor("#ff2a35"))
-            }
+            maxLines = 4
+            setShadowLayer(8f * density, 0f, 2f * density, Color.BLACK)
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
         }
         pill(yes, "Yes", "#e82127")
         pill(no, "No", "#2a2e33")
@@ -157,11 +159,21 @@ class AssistantOverlay(context: Context) : FrameLayout(context), Assistant.Liste
 
     override fun onAssistantChanged() { post { refresh() } }
 
+    private var shownText = ""
+
     private fun refresh() {
         val active = Assistant.state != Assistant.State.IDLE
         val text = Assistant.caption
-        caption.text = text
-        caption.visibility = if (active && text.isNotBlank()) VISIBLE else GONE
+        if (active && text.isNotBlank()) {
+            shownText = text
+            caption.text = text
+            caption.animate().cancel()
+            caption.alpha = 1f
+            caption.visibility = VISIBLE
+        } else if (!active && caption.visibility == VISIBLE && caption.alpha > 0f) {
+            // Fade the words out slowly along with the glow instead of cutting them off.
+            caption.animate().alpha(0f).setDuration(1600).withEndAction { caption.visibility = GONE }.start()
+        }
         val confirm = active && Assistant.confirming
         yes.visibility = if (confirm) VISIBLE else GONE
         no.visibility = if (confirm) VISIBLE else GONE

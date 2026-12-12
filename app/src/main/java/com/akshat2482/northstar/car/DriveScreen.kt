@@ -141,8 +141,7 @@ class DriveScreen(context: CarContext, private val carMap: CarMap) : Screen(cont
             .addAction(
                 Action.Builder().setIcon(carContext.textIcon(if (flat) "3D" else "2D")).setOnClickListener {
                     carMap.scene?.let {
-                        it.flat = !it.flat
-                        if (!NavEngine.driving || !it.following) it.adjust(tilt = if (it.flat) 0.0 else 60.0)
+                        it.setFlat(!it.flat)
                     }
                     invalidate()
                 }.build(),

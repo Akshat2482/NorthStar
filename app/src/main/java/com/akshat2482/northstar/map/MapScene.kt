@@ -624,7 +624,21 @@ class MapScene(
 
     /** True for the flat, top-down map; false for the tilted 3D drive view. */
     var flat = false
+        private set
     private var shownPitch = -1.0
+
+    /** Switches between the flat map and the tilted drive view and keeps the choice while following. */
+    fun setFlat(value: Boolean) {
+        flat = value
+        val target = if (value) 0.0 else drivePitch
+        shownPitch = map.cameraState.pitch
+        if (following && NavEngine.driving) {
+            shownPitch = target
+            ease(CameraOptions.Builder().pitch(target).build(), 450)
+        } else {
+            adjust(tilt = if (value) 0.0 else 62.0)
+        }
+    }
 
     private fun pitchNow(entering: Boolean): Double {
         val target = if (flat) 0.0 else drivePitch

@@ -354,8 +354,8 @@ Trip state: $summary"""
             "cancel_route" -> { NavEngine.clear(); done("Route cancelled.") }
             "voice_on" -> { NavEngine.setVoice(true); done("Voice directions on.") }
             "voice_off" -> { NavEngine.setVoice(false); done("Voice directions muted.") }
-            "view_2d" -> { scene?.let { it.flat = true; if (!NavEngine.driving || !it.following) it.adjust(tilt = 0.0) }; done("Switched to 2D.") }
-            "view_3d" -> { scene?.let { it.flat = false; if (!NavEngine.driving || !it.following) it.adjust(tilt = 60.0) }; done("Switched to 3D.") }
+            "view_2d" -> { scene?.setFlat(true); done("Switched to 2D.") }
+            "view_3d" -> { scene?.setFlat(false); done("Switched to 3D.") }
             "recenter" -> { scene?.recenter(); done("Recentered.") }
             "zoom_in" -> { scene?.zoomBy(1.0); done("Zoomed in.") }
             "zoom_out" -> { scene?.zoomBy(-1.0); done("Zoomed out.") }

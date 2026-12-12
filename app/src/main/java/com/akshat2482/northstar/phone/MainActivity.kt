@@ -519,8 +519,7 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
             scene?.let {
                 // While driving, remember the choice so recentering keeps the same view.
                 val to3d = if (NavEngine.driving) it.flat else !it.tilted
-                it.flat = !to3d
-                if (!NavEngine.driving || !it.following) it.adjust(tilt = if (to3d) 62.0 else 0.0)
+                it.setFlat(!to3d)
             }
         }
         return column(
