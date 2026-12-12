@@ -31,13 +31,12 @@ class GlowView(context: Context) : View(context) {
     init { isClickable = false; isFocusable = false }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        // Siri's colours, red included, flowing round the screen.
+        // Red and cyan flowing round the screen.
         sweep = SweepGradient(
             w / 2f, h / 2f,
             intArrayOf(
-                Color.parseColor("#ff375f"), Color.parseColor("#ff9f0a"), Color.parseColor("#ff375f"),
-                Color.parseColor("#bf5af2"), Color.parseColor("#0a84ff"), Color.parseColor("#64d2ff"),
-                Color.parseColor("#bf5af2"), Color.parseColor("#ff375f"),
+                Color.parseColor("#ff2d4a"), Color.parseColor("#00e5ff"), Color.parseColor("#ff2d4a"),
+                Color.parseColor("#00e5ff"), Color.parseColor("#ff2d4a"),
             ),
             null,
         )
