@@ -366,7 +366,7 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
             addView(IconView(context, Icons.FULLSCREEN, Palette.SOFT, 17), frame(height = -1))
             setOnClickListener { toggleFullscreen() }
         }
-        status = label("CONNECTING", 9f, Palette.MUTED, mono = true, spacing = 0.08f).apply { setOnClickListener { toggleHdTest() } }
+        status = label("CONNECTING", 9f, Palette.MUTED, mono = true, spacing = 0.08f).apply { setOnLongClickListener { probeMapFeatures(); true } }
 
         val bar = row(brand.apply { layoutParams = linear(-2) })
         if (wide) {
@@ -851,6 +851,38 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
             scene = MapScene(resources.displayMetrics.density, mapView.mapboxMap, style, if (wide) 55.0 else 45.0, host = mapView)
             updatePadding()
             scene?.render()
+        }
+    }
+
+    /** Test: long-press the status label to list what the map style lets the app read on screen (lane lines?). */
+    private fun probeMapFeatures() {
+        val map = mapView.mapboxMap
+        val box = com.mapbox.maps.ScreenBox(
+            com.mapbox.maps.ScreenCoordinate(0.0, 0.0),
+            com.mapbox.maps.ScreenCoordinate(mapView.width.toDouble(), mapView.height.toDouble()),
+        )
+        map.queryRenderedFeatures(
+            com.mapbox.maps.RenderedQueryGeometry(box),
+            com.mapbox.maps.RenderedQueryOptions(null, null),
+        ) { result ->
+            val found = result.value.orEmpty()
+            val byLayer = LinkedHashMap<String, MutableList<com.mapbox.geojson.Feature>>()
+            for (item in found) for (layer in item.layers) {
+                byLayer.getOrPut(layer) { ArrayList() }.add(item.queriedFeature.feature)
+            }
+            val text = StringBuilder("${found.size} features, ${byLayer.size} layers\n\n")
+            byLayer.entries.sortedByDescending { it.value.size }.take(45).forEach { (layer, list) ->
+                val sample = list.first()
+                val keys = sample.properties()?.keySet()?.take(8)?.joinToString(",").orEmpty()
+                text.append("$layer ×${list.size} ${sample.geometry()?.type()} [$keys]\n")
+            }
+            runOnUiThread {
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("Map features on screen")
+                    .setMessage(text.toString())
+                    .setPositiveButton("OK", null)
+                    .show()
+            }
         }
     }
 
