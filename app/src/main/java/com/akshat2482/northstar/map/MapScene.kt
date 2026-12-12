@@ -513,7 +513,7 @@ class MapScene(
         // Close in, redraw every metre so no path is left behind the arrow; far out, every few metres.
         val step = if (map.cameraState.zoom > 17.0) 0.6 else 4.0
         // When the lane path takes over a stretch of the route, the route is left out there so there is one path only.
-        val zoneOn = engine.showLanes && engine.hasLaneUse
+        val zoneOn = false // the light-blue lane path is switched off; the route stays one colour through turns
         val zoneKey = if (zoneOn) engine.junctionVersion + 1 else 0
         if (zoneKey != drawnZone) { drawnZone = zoneKey; drawnProgress = -1.0 }
         if (driving && guidance != null && guidance.progress - drawnProgress >= step) {
@@ -529,14 +529,14 @@ class MapScene(
         }
 
         val laneKey = engine.junctionVersion * 2 + if (engine.showLanes) 1 else 0
-        if (engine.showLanes && guidance != null) {
+        if (false && guidance != null) {
             if (laneKey != drawnLanes || guidance.progress - drawnLaneProgress >= 0.6) {
                 drawnLanes = laneKey
                 drawnLaneProgress = guidance.progress
                 setLines("ns-lane-use", listOf(lanePath(guidance)))
             }
             checkRoadDirection(guidance)
-        } else if (laneKey != drawnLanes) {
+        } else if (laneKey != drawnLanes || drawnLanes == -1) {
             drawnLanes = laneKey
             setLines("ns-lane-use", emptyList())
             setLines("ns-lane-band", emptyList())
