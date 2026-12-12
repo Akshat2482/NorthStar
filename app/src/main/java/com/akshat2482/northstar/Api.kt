@@ -191,9 +191,24 @@ object Api {
             allHazards.addAll(hazards(leg, points, offset))
             offset += cong.size
         }
+        // Round off the hard corners road data has at junctions so the line and arrow glide round them.
+        val smooth = smoothCorners(points)
+        fun <T> remap(list: List<T>): List<T> =
+            if (list.isEmpty()) list else smooth.segmentSource.map { list[it.coerceIn(0, list.size - 1)] }
+        val rounded = smooth.points
+        val metrics = RouteMetrics(rounded)
+        val hazards = allHazards.map { h ->
+            var best = 0
+            var bestDistance = Double.MAX_VALUE
+            for (i in rounded.indices) {
+                val d = distanceBetween(rounded[i], h.point)
+                if (d < bestDistance) { bestDistance = d; best = i }
+            }
+            h.copy(at = metrics.cumulative[best])
+        }
         return Route(
-            points, json.getDouble("distance"), json.getDouble("duration"),
-            allSteps, traffic, allSignals.distinct(), allLimits, allCongestion, allHazards,
+            rounded, json.getDouble("distance"), json.getDouble("duration"),
+            allSteps, traffic, allSignals.distinct(), remap(allLimits), remap(allCongestion), hazards,
         )
     }
 
