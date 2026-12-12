@@ -203,6 +203,7 @@ object Assistant {
         return when {
             m.contains("401") || m.contains("403") -> "The assistant key was rejected. Check it in the phone app."
             m.contains("429") -> "The assistant is busy. Try again in a moment."
+            m.contains("(404)") || m.contains("(400)") -> "The assistant's model isn't available right now."
             else -> "I couldn't reach the assistant."
         }
     }
@@ -254,36 +255,78 @@ Trip state: $summary"""
         }
         messages.put(JSONObject().put("role", "user").put("content", text))
         var last: Throwable? = null
-        for (model in listOf("llama-3.3-70b-versatile", "llama-3.1-8b-instant")) {
+        val tried = HashSet<String>()
+        var candidates = ArrayDeque(listOf(workingModel ?: "openai/gpt-oss-120b", "openai/gpt-oss-20b", "openai/gpt-oss-120b"))
+        var refreshed = false
+        while (candidates.isNotEmpty()) {
+            val model = candidates.removeFirst()
+            if (!tried.add(model)) continue
             try {
-                val body = JSONObject().put("model", model).put("temperature", 0.2).put("max_tokens", 300)
+                val body = JSONObject().put("model", model).put("temperature", 0.2)
                     .put("response_format", JSONObject().put("type", "json_object")).put("messages", messages)
+                if (model.contains("gpt-oss")) {
+                    // These models think first; keep that short and leave room for the answer.
+                    body.put("reasoning_effort", "low").put("max_completion_tokens", 1500)
+                } else body.put("max_tokens", 300)
                 val connection = URL("https://api.groq.com/openai/v1/chat/completions").openConnection() as HttpURLConnection
                 connection.requestMethod = "POST"
                 connection.connectTimeout = 10000
-                connection.readTimeout = 20000
+                connection.readTimeout = 25000
                 connection.doOutput = true
                 connection.setRequestProperty("Authorization", "Bearer $key")
                 connection.setRequestProperty("Content-Type", "application/json")
                 connection.outputStream.use { it.write(body.toString().toByteArray()) }
                 val code = connection.responseCode
                 if (code != 200) {
+                    val detail = runCatching { connection.errorStream?.bufferedReader()?.readText() }.getOrNull().orEmpty()
                     connection.disconnect()
-                    throw java.io.IOException("Assistant request failed ($code)")
+                    throw java.io.IOException("Assistant request failed ($code) ${detail.take(160)}")
                 }
                 val raw = connection.inputStream.bufferedReader().use { it.readText() }
                 connection.disconnect()
                 val content = JSONObject(raw).getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")
-                val json = JSONObject(content)
+                val json = JSONObject(content.substring(content.indexOf('{'), content.lastIndexOf('}') + 1))
+                workingModel = model
                 return Intent2(json.optString("say"), json.optString("action", "none"), json.optString("query"), json.optString("where"))
             } catch (error: Throwable) {
                 last = error
-                // A bad key or rate limit will not be fixed by the smaller model.
                 val m = error.message.orEmpty()
+                // A bad key or rate limit will not be fixed by another model.
                 if (m.contains("(401)") || m.contains("(403)") || m.contains("(429)")) break
+                // A retired or unknown model: ask Groq which chat models exist now and try those.
+                if ((m.contains("(404)") || m.contains("(400)")) && !refreshed) {
+                    refreshed = true
+                    workingModel = null
+                    runCatching { listModels() }.getOrNull()?.let { candidates.addAll(it) }
+                }
             }
         }
         throw last ?: java.io.IOException("Assistant failed")
+    }
+
+    private var workingModel: String? = null
+
+    /** Chat model ids Groq offers right now, best first. */
+    private fun listModels(): List<String> {
+        val connection = URL("https://api.groq.com/openai/v1/models").openConnection() as HttpURLConnection
+        connection.connectTimeout = 8000
+        connection.readTimeout = 10000
+        connection.setRequestProperty("Authorization", "Bearer $key")
+        if (connection.responseCode != 200) { connection.disconnect(); return emptyList() }
+        val raw = connection.inputStream.bufferedReader().use { it.readText() }
+        connection.disconnect()
+        val data = JSONObject(raw).getJSONArray("data")
+        val ids = (0 until data.length()).map { data.getJSONObject(it).getString("id") }
+            .filter { id -> listOf("whisper", "tts", "orpheus", "guard", "safeguard", "compound", "embed").none { id.contains(it) } }
+        return ids.sortedBy { id ->
+            when {
+                id.contains("gpt-oss-120b") -> 0
+                id.contains("gpt-oss") -> 1
+                id.contains("qwen") -> 2
+                id.contains("llama") -> 3
+                else -> 4
+            }
+        }
     }
 
     // ---- acting ----------------------------------------------------------------------------

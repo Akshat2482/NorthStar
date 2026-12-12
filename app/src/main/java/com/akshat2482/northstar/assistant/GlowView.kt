@@ -3,9 +3,11 @@ package com.akshat2482.northstar.assistant
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.SweepGradient
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
@@ -14,27 +16,52 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import kotlin.math.sin
 
-/** A glowing red and black border that moves with your voice, like the old Siri. */
+/** A glowing red and black border on all four sides that flows and swells with your voice. */
 class GlowView(context: Context) : View(context) {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val matrix = Matrix()
     private val box = RectF()
-    private var shader: SweepGradient? = null
+    private var sweep: SweepGradient? = null
     private var shown = 0f
     private var spin = 0f
     private var lastTime = 0L
+    private val d = resources.displayMetrics.density
 
     init { isClickable = false; isFocusable = false }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        shader = SweepGradient(
+        // A bright arc that travels around the rim.
+        sweep = SweepGradient(
             w / 2f, h / 2f,
-            intArrayOf(
-                Color.parseColor("#ff1f2b"), Color.parseColor("#4a0006"), Color.BLACK,
-                Color.parseColor("#ff3b30"), Color.parseColor("#7a000a"), Color.BLACK, Color.parseColor("#ff1f2b"),
-            ),
-            floatArrayOf(0f, 0.18f, 0.33f, 0.5f, 0.68f, 0.84f, 1f),
+            intArrayOf(Color.parseColor("#ffffb0b4"), Color.parseColor("#00ff2a36"), Color.parseColor("#00ff2a36"), Color.parseColor("#ffffb0b4")),
+            floatArrayOf(0f, 0.38f, 0.66f, 1f),
         )
+    }
+
+    private fun red(alpha: Float) = Color.argb((alpha * 255).toInt().coerceIn(0, 255), 255, 36, 52)
+    private fun deep(alpha: Float) = Color.argb((alpha * 255).toInt().coerceIn(0, 255), 150, 0, 22)
+
+    /** One edge: a gradient from the edge inward, black underneath then red on top. */
+    private fun edge(canvas: Canvas, side: Int, size: Float, strength: Float) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val x0: Float; val y0: Float; val x1: Float; val y1: Float
+        when (side) {
+            0 -> { x0 = 0f; y0 = 0f; x1 = 0f; y1 = size }          // top
+            1 -> { x0 = 0f; y0 = h; x1 = 0f; y1 = h - size }       // bottom
+            2 -> { x0 = 0f; y0 = 0f; x1 = size; y1 = 0f }          // left
+            else -> { x0 = w; y0 = 0f; x1 = w - size; y1 = 0f }    // right
+        }
+        // Black shade first so the red stands out, then the red glow.
+        paint.shader = LinearGradient(x0, y0, x1, y1, Color.argb((strength * 150).toInt(), 0, 0, 0), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        canvas.drawRect(0f, 0f, w, h, paint)
+        paint.shader = LinearGradient(
+            x0, y0, x1, y1,
+            intArrayOf(red(strength), deep(strength * 0.55f), deep(0f)),
+            floatArrayOf(0f, 0.35f, 1f), Shader.TileMode.CLAMP,
+        )
+        canvas.drawRect(0f, 0f, w, h, paint)
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -44,29 +71,31 @@ class GlowView(context: Context) : View(context) {
         val state = Assistant.state
         val t = now / 1e9f
         val target = when (state) {
-            Assistant.State.LISTENING -> 0.35f + Assistant.level * 0.65f
-            Assistant.State.THINKING -> 0.45f + 0.25f * sin(t * 5f)
-            Assistant.State.SPEAKING -> 0.5f + 0.2f * sin(t * 3f)
+            Assistant.State.LISTENING -> 0.3f + Assistant.level * 0.7f
+            Assistant.State.THINKING -> 0.5f + 0.2f * sin(t * 4.5f)
+            Assistant.State.SPEAKING -> 0.55f + 0.2f * sin(t * 3f)
             Assistant.State.IDLE -> 0f
         }
-        shown += (target - shown) * (if (target > shown) 0.35f else 0.12f)
-        spin = (spin + dt * (60f + shown * 220f)) % 360f
+        shown += (target - shown) * (if (target > shown) 0.3f else 0.1f)
+        spin = (spin + dt * (70f + shown * 260f)) % 360f
         if (shown < 0.01f && state == Assistant.State.IDLE) { lastTime = 0L; return }
 
-        val sweep = shader ?: return
-        matrix.setRotate(spin, width / 2f, height / 2f)
-        sweep.setLocalMatrix(matrix)
-        paint.shader = sweep
-        val reach = (14f + shown * 46f) * resources.displayMetrics.density / 2.6f
-        val layers = 14
-        for (i in 0 until layers) {
-            val f = i / (layers - 1f)
-            val inset = f * reach
-            paint.strokeWidth = (3f + f * reach * 0.55f) * resources.displayMetrics.density / 2.6f
-            paint.alpha = ((1f - f) * (1f - f) * 235f * (0.35f + shown * 0.65f)).toInt().coerceIn(0, 255)
-            box.set(inset, inset, width - inset, height - inset)
-            canvas.drawRoundRect(box, 28f, 28f, paint)
+        val size = (46f + shown * 120f) * d
+        // Each side swells a little out of step with the others, so the glow seems to flow round.
+        for (side in 0..3) {
+            val wave = 0.72f + 0.28f * sin(t * 2.4f + side * 1.6f + spin / 40f)
+            edge(canvas, side, size, (0.35f + shown * 0.65f) * wave)
         }
+        paint.shader = null
+
+        val arc = sweep ?: return
+        matrix.setRotate(spin, width / 2f, height / 2f)
+        arc.setLocalMatrix(matrix)
+        rim.shader = arc
+        rim.strokeWidth = (2.5f + shown * 3f) * d
+        rim.alpha = (120 + shown * 135).toInt().coerceIn(0, 255)
+        box.set(rim.strokeWidth / 2, rim.strokeWidth / 2, width - rim.strokeWidth / 2, height - rim.strokeWidth / 2)
+        canvas.drawRoundRect(box, 26f * d / 2.6f, 26f * d / 2.6f, rim)
         postInvalidateOnAnimation()
     }
 }
