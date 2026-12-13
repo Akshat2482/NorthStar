@@ -225,38 +225,50 @@ class GarageGl {
                 Matrix.multiplyMM(shifted, 0, slide, 0, proj, 0)
                 System.arraycopy(shifted, 0, proj, 0, 16)
             }
-            val model = FloatArray(16); val tmp = FloatArray(16); val tmp2 = FloatArray(16)
-            // model = Rx(pitch) * Ry(yaw) * S * T(-centre) * base
-            Matrix.setIdentityM(tmp, 0); Matrix.translateM(tmp, 0, -3.515f, -0.84f, 0f)
-            Matrix.multiplyMM(tmp2, 0, tmp, 0, base, 0)
-            Matrix.setIdentityM(tmp, 0); Matrix.scaleM(tmp, 0, s, s, s)
-            Matrix.multiplyMM(model, 0, tmp, 0, tmp2, 0)
-            Matrix.setRotateM(tmp, 0, yaw, 0f, 1f, 0f)
-            Matrix.multiplyMM(tmp2, 0, tmp, 0, model, 0)
-            Matrix.setRotateM(tmp, 0, pitch, 1f, 0f, 0f)
-            Matrix.multiplyMM(model, 0, tmp, 0, tmp2, 0)
-            val view = FloatArray(16); Matrix.setIdentityM(view, 0); Matrix.translateM(view, 0, 0f, 0f, -distance)
-            val mv = FloatArray(16); Matrix.multiplyMM(mv, 0, view, 0, model, 0)
-            val mvp = FloatArray(16); Matrix.multiplyMM(mvp, 0, proj, 0, mv, 0)
-            GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(program, "uMvp"), 1, false, mvp, 0)
-            GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(program, "uMv"), 1, false, mv, 0)
             val uEmit = GLES30.glGetUniformLocation(program, "uEmit"); val uSpec = GLES30.glGetUniformLocation(program, "uSpec")
             val uEnv = GLES30.glGetUniformLocation(program, "uEnv"); val uGlass = GLES30.glGetUniformLocation(program, "uGlass")
-            // Solid parts first, then the windows blended over them so you can see in.
-            for (pass in 0..1) for (p in parts) {
-                if (p.glass != (pass == 1)) continue
-                if (p.glass) { GLES30.glEnable(GLES30.GL_BLEND); GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA); GLES30.glDepthMask(false) }
-                else { GLES30.glDisable(GLES30.GL_BLEND); GLES30.glDepthMask(true) }
-                GLES30.glUniform3fv(uEmit, 1, p.emit, 0); GLES30.glUniform1f(uSpec, p.spec)
-                GLES30.glUniform1f(uEnv, p.env); GLES30.glUniform1f(uGlass, if (p.glass) 1f else 0f)
-                GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, p.pos)
-                GLES30.glEnableVertexAttribArray(0); GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, 0, 0)
-                GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, p.nrm)
-                GLES30.glEnableVertexAttribArray(1); GLES30.glVertexAttribPointer(1, 3, GLES30.GL_FLOAT, false, 0, 0)
-                GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, p.col)
-                GLES30.glEnableVertexAttribArray(2); GLES30.glVertexAttribPointer(2, 4, GLES30.GL_UNSIGNED_BYTE, true, 0, 0)
-                GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, p.idx)
-                GLES30.glDrawElements(GLES30.GL_TRIANGLES, p.count, GLES30.GL_UNSIGNED_INT, 0)
+            val uRefl = GLES30.glGetUniformLocation(program, "uRefl")
+            val view = FloatArray(16); Matrix.setIdentityM(view, 0); Matrix.translateM(view, 0, 0f, 0f, -distance)
+            val mirror = FloatArray(16); Matrix.setIdentityM(mirror, 0); mirror[5] = -1f   // flips the car upside down about the ground
+            val mirrored = FloatArray(16); Matrix.multiplyMM(mirrored, 0, mirror, 0, base, 0)
+
+            // The reflection is drawn first (the car upside down under the ground, fading with height), then the car.
+            for (round in 0..1) {
+                val reflected = round == 0
+                val model = FloatArray(16); val tmp = FloatArray(16); val tmp2 = FloatArray(16)
+                // model = Rx(pitch) * Ry(yaw) * S * T(-centre) * [mirror] * base
+                Matrix.setIdentityM(tmp, 0); Matrix.translateM(tmp, 0, -3.515f, -0.84f, 0f)
+                Matrix.multiplyMM(tmp2, 0, tmp, 0, if (reflected) mirrored else base, 0)
+                Matrix.setIdentityM(tmp, 0); Matrix.scaleM(tmp, 0, s, s, s)
+                Matrix.multiplyMM(model, 0, tmp, 0, tmp2, 0)
+                Matrix.setRotateM(tmp, 0, yaw, 0f, 1f, 0f)
+                Matrix.multiplyMM(tmp2, 0, tmp, 0, model, 0)
+                Matrix.setRotateM(tmp, 0, pitch, 1f, 0f, 0f)
+                Matrix.multiplyMM(model, 0, tmp, 0, tmp2, 0)
+                val mv = FloatArray(16); Matrix.multiplyMM(mv, 0, view, 0, model, 0)
+                val mvp = FloatArray(16); Matrix.multiplyMM(mvp, 0, proj, 0, mv, 0)
+                GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(program, "uMvp"), 1, false, mvp, 0)
+                GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(program, "uMv"), 1, false, mv, 0)
+                GLES30.glUniform1f(uRefl, if (reflected) 1f else 0f)
+                if (reflected) { GLES30.glEnable(GLES30.GL_BLEND); GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA) }
+                // Solid parts first, then the windows blended over them so you can see in.
+                for (pass in 0..1) for (p in parts) {
+                    if (p.glass != (pass == 1)) continue
+                    if (reflected && p.glass) continue
+                    if (p.glass) { GLES30.glEnable(GLES30.GL_BLEND); GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA); GLES30.glDepthMask(false) }
+                    else { if (!reflected) GLES30.glDisable(GLES30.GL_BLEND); GLES30.glDepthMask(true) }
+                    GLES30.glUniform3fv(uEmit, 1, p.emit, 0); GLES30.glUniform1f(uSpec, p.spec)
+                    GLES30.glUniform1f(uEnv, p.env); GLES30.glUniform1f(uGlass, if (p.glass) 1f else 0f)
+                    GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, p.pos)
+                    GLES30.glEnableVertexAttribArray(0); GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, 0, 0)
+                    GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, p.nrm)
+                    GLES30.glEnableVertexAttribArray(1); GLES30.glVertexAttribPointer(1, 3, GLES30.GL_FLOAT, false, 0, 0)
+                    GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, p.col)
+                    GLES30.glEnableVertexAttribArray(2); GLES30.glVertexAttribPointer(2, 4, GLES30.GL_UNSIGNED_BYTE, true, 0, 0)
+                    GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, p.idx)
+                    GLES30.glDrawElements(GLES30.GL_TRIANGLES, p.count, GLES30.GL_UNSIGNED_INT, 0)
+                }
+                if (reflected) { GLES30.glDisable(GLES30.GL_BLEND); GLES30.glClear(GLES30.GL_DEPTH_BUFFER_BIT) }
             }
         }
         GLES30.glDepthMask(true); GLES30.glDisable(GLES30.GL_BLEND)
@@ -268,12 +280,12 @@ class GarageGl {
         private const val VERTEX = """#version 300 es
 uniform mat4 uMvp; uniform mat4 uMv;
 layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNrm; layout(location=2) in vec4 aCol;
-out vec3 vN; out vec4 vC;
-void main() { gl_Position = uMvp * vec4(aPos, 1.0); vN = mat3(uMv) * aNrm; vC = aCol; }"""
+out vec3 vN; out vec4 vC; out float vH;
+void main() { gl_Position = uMvp * vec4(aPos, 1.0); vN = mat3(uMv) * aNrm; vC = aCol; vH = aPos.z; }"""
         private const val FRAGMENT = """#version 300 es
 precision mediump float;
-in vec3 vN; in vec4 vC; out vec4 o;
-uniform vec3 uEmit; uniform float uSpec; uniform float uEnv; uniform float uGlass;
+in vec3 vN; in vec4 vC; in float vH; out vec4 o;
+uniform vec3 uEmit; uniform float uSpec; uniform float uEnv; uniform float uGlass; uniform float uRefl;
 void main() {
     vec3 n = normalize(vN);
     vec3 l1 = normalize(vec3(-0.45, 0.75, 0.65));
@@ -291,6 +303,7 @@ void main() {
         c = vec3(0.015, 0.025, 0.04) + env * (0.2 + 0.7 * fres) + vec3(sp) * 1.6;
         a = 0.35 + 0.55 * fres;
     }
+    if (uRefl > 0.5) a = 0.42 * clamp(1.0 - vH / 0.95, 0.0, 1.0);   // the reflection fades out as it rises
     o = vec4(pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2)), a);
 }"""
     }
