@@ -292,7 +292,8 @@ object NavEngine {
         if (junctionRoads.isNotEmpty() || junctionUse.isNotEmpty()) { junctionRoads = emptyList(); junctionUse = emptyList(); junctionArrows = emptyList(); junctionLines = emptyList(); junctionSurface = emptyList(); junctionVersion++ }
     }
     private var gpsHeadingAt = 0L
-    private var glideProgress = 0.0
+    var glideProgress = 0.0
+        private set
     private var glidePoint: LngLat? = null
 
     /** The heading the map draws: eased between sensor readings so the arrow turns smoothly. */

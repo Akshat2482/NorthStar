@@ -527,14 +527,16 @@ class MapScene(
         val zoneOn = false // the light-blue lane path is switched off; the route stays one colour through turns
         val zoneKey = if (zoneOn) engine.junctionVersion + 1 else 0
         if (zoneKey != drawnZone) { drawnZone = zoneKey; drawnProgress = -1.0 }
-        if (driving && guidance != null && guidance.progress - drawnProgress >= step) {
-            drawnProgress = guidance.progress
+        // The arrow glides ahead of the last GPS fix, so trim the line where the arrow is, not at the fix.
+        val shownAt = if (guidance != null) maxOf(guidance.progress, minOf(engine.glideProgress, guidance.progress + 60.0)) else 0.0
+        if (driving && guidance != null && shownAt - drawnProgress >= step) {
+            drawnProgress = shownAt
             val ahead = if (map.cameraState.zoom > 17.0)
-                guidance.metrics.slice(guidance.progress, minOf(guidance.metrics.total, guidance.progress + 2500.0))
-            else guidance.metrics.remainingFrom(guidance.progress)
-            val skipped = (guidance.pose.segmentEnd - 1).coerceAtLeast(0)
+                guidance.metrics.slice(shownAt, minOf(guidance.metrics.total, shownAt + 2500.0))
+            else guidance.metrics.remainingFrom(shownAt)
+            val skipped = guidance.metrics.poseAt(shownAt).segmentEnd.minus(1).coerceAtLeast(0)
             setRoute(
-                ahead, guidance.route.congestion.drop(skipped), guidance.progress,
+                ahead, guidance.route.congestion.drop(skipped), shownAt,
                 if (zoneOn) engine.junctionFrom else -1.0, if (zoneOn) engine.junctionTo else -1.0,
             )
         }
