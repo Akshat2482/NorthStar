@@ -14,7 +14,6 @@ import com.google.android.filament.utils.ModelViewer
 import com.google.android.filament.utils.Manipulator
 import com.google.android.filament.utils.Utils
 import java.nio.ByteBuffer
-import java.nio.channels.Channels
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.sin
@@ -29,8 +28,12 @@ class CarGarage(context: Context) : FrameLayout(context) {
     private var viewer: ModelViewer? = null
     private var ready = false
     private var failed = false
-    private var center = floatArrayOf(0f, 0f, 0f)
-    private var length = 4.6f
+    // The bundled model, upright: 4.6 m long, 1.7 m tall, centred about here.
+    private val center = floatArrayOf(3.515f, 0.84f, 0f)
+    private val length = 4.61f
+    private val note = android.widget.TextView(context).apply {
+        setTextColor(Color.parseColor("#8a9099")); textSize = 13f; gravity = android.view.Gravity.CENTER
+    }
 
     // Camera pose of the model: yaw turns the car, pitch looks down on it.
     private var yaw = SIDE_YAW
@@ -55,8 +58,14 @@ class CarGarage(context: Context) : FrameLayout(context) {
     init {
         setBackgroundColor(Color.parseColor("#0d1015"))
         addView(texture, LayoutParams(-1, -1))
+        addView(note, LayoutParams(-2, -2, android.view.Gravity.CENTER))
         visibility = GONE
         alpha = 0f
+    }
+
+    private fun say(text: String?) {
+        note.text = text.orEmpty()
+        note.visibility = if (text == null) GONE else VISIBLE
     }
 
     /** True while the garage is up or on its way up. */
@@ -93,9 +102,11 @@ class CarGarage(context: Context) : FrameLayout(context) {
                 .direction(-0.45f, -0.35f, -0.82f)
                 .build(v.engine, fill)
             v.scene.addEntity(fill)
+            say("Loading the car…")
             load(v)
         } catch (error: Throwable) {
             android.util.Log.w("Northstar", "Car model unavailable", error)
+            say("3D car unavailable: " + error.javaClass.simpleName)
             failed = true
         }
     }
@@ -103,25 +114,19 @@ class CarGarage(context: Context) : FrameLayout(context) {
     private fun load(v: ModelViewer) {
         Thread {
             try {
-                val bytes = context.assets.open("crv.glb").use { input ->
-                    val size = input.available()
-                    val buffer = ByteBuffer.allocateDirect(size)
-                    Channels.newChannel(input).read(buffer)
-                    buffer.rewind()
-                    buffer
-                }
+                val data = context.assets.open("crv.glb").use { it.readBytes() }
+                val bytes = ByteBuffer.allocateDirect(data.size).also { it.put(data); it.rewind() }
                 post {
                     if (viewer !== v) return@post
                     v.loadModelGlb(bytes)
-                    v.asset?.boundingBox?.let {
-                        center = it.center
-                        length = max(it.halfExtent[0], it.halfExtent[2]) * 2f
-                    }
+                    if (v.asset == null) { say("Car model could not be read"); failed = true; return@post }
+                    say(null)
                     ready = true
                     applyPose()
                 }
             } catch (error: Throwable) {
                 android.util.Log.w("Northstar", "Could not load the car model", error)
+                post { say("Car model error: " + error.javaClass.simpleName) }
                 failed = true
             }
         }.start()

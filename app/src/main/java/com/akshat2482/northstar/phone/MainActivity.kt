@@ -83,6 +83,7 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
     private lateinit var micButton: FrameLayout
     private var assistantOverlay: AssistantOverlay? = null
     private var garage: com.akshat2482.northstar.car.CarGarage? = null
+    private var garageLayer: FrameLayout? = null
     private var micAnswer: ((Boolean) -> Unit)? = null
     private lateinit var toast: TextView
     private lateinit var recenterButton: TextView
@@ -542,9 +543,11 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
 
     /** Test view of the 3D car on the phone: MAP closes it, SWEEP plays the trip-start camera move. */
     private fun openGarage() {
+        garageLayer?.visibility = View.VISIBLE
         val view = garage ?: com.akshat2482.northstar.car.CarGarage(this).also { g ->
             garage = g
             val layer = FrameLayout(this)
+            garageLayer = layer
             layer.addView(g, FrameLayout.LayoutParams(-1, -1))
             fun pill(text: String, right: Int, onClick: () -> Unit) = TextView(this).apply {
                 this.text = text
@@ -558,8 +561,8 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
                     topMargin = dp(44); rightMargin = dp(right)
                 })
             }
-            pill("MAP", 14) { g.hide() }
-            pill("SWEEP", 84) { g.launch { } }
+            pill("MAP", 14) { g.hide(); layer.visibility = View.GONE }
+            pill("SWEEP", 84) { g.launch { layer.visibility = View.GONE } }
             addContentView(layer, android.view.ViewGroup.LayoutParams(-1, -1))
             layer.isClickable = false
         }
