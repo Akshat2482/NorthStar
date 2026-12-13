@@ -28,6 +28,8 @@ class CarGarage(context: Context, @Suppress("UNUSED_PARAMETER") useSurface: Bool
     private var pitch = SIDE_PITCH
     private var fade = 0f
     private var zoom = 1f
+    private var shiftX = 0f
+    private var shiftY = 0f
     // How far the user has turned the car with a finger.
     private var userYaw = 0f
     private var userPitch = 0f
@@ -92,7 +94,7 @@ class CarGarage(context: Context, @Suppress("UNUSED_PARAMETER") useSurface: Bool
         if (failed) return
         ensureModel()
         sweeping = false
-        yaw = SIDE_YAW; pitch = SIDE_PITCH; zoom = 1f; userYaw = 0f; userPitch = 0f
+        yaw = SIDE_YAW; pitch = SIDE_PITCH; zoom = 1f; shiftX = 0f; shiftY = 0f; userYaw = 0f; userPitch = 0f
         visibility = VISIBLE
         fadeTarget = 1f
         kick()
@@ -123,7 +125,7 @@ class CarGarage(context: Context, @Suppress("UNUSED_PARAMETER") useSurface: Bool
     fun launch(done: () -> Unit) {
         if (failed) { done(); return }
         ensureModel()
-        if (fade < 0.5f) { yaw = SIDE_YAW; pitch = SIDE_PITCH; zoom = 1f; userYaw = 0f; userPitch = 0f }
+        if (fade < 0.5f) { yaw = SIDE_YAW; pitch = SIDE_PITCH; zoom = 1f; shiftX = 0f; shiftY = 0f; userYaw = 0f; userPitch = 0f }
         visibility = VISIBLE
         fadeTarget = 1f
         onSweepDone = done
@@ -150,25 +152,27 @@ class CarGarage(context: Context, @Suppress("UNUSED_PARAMETER") useSurface: Bool
             if (sweepStart == 0L) sweepStart = nanos
             val t = ((nanos - sweepStart) / 1e9f - HOLD) / SWEEP
             if (t >= 1f) {
-                yaw = REAR_YAW; pitch = REAR_PITCH; zoom = END_ZOOM
+                zoom = END_ZOOM
                 sweeping = false
                 fadeTarget = 0f
                 onSweepDone?.invoke()
                 onSweepDone = null
             } else if (t > 0f) {
                 val e = t * t * (3f - 2f * t)
-                val from = SIDE_YAW + userYaw
-                yaw = from + (REAR_YAW - from) * e
-                pitch = (SIDE_PITCH + userPitch) + (REAR_PITCH - SIDE_PITCH - userPitch) * e
-                zoom = 1f + (END_ZOOM - 1f) * e       // the camera pulls back as it swings round
-                if (t > 0.7f) fadeTarget = 0f          // and the map comes up under the shrinking car
+                // No spinning: the camera simply pulls back, the car shrinks toward where the arrow sits,
+                // and the map (with the arrow at the same size) fades in underneath.
+                yaw = SIDE_YAW + userYaw
+                pitch = (SIDE_PITCH + userPitch) + (END_PITCH - SIDE_PITCH - userPitch) * e
+                zoom = 1f + (END_ZOOM - 1f) * e
+                shiftX = ARROW_X * e; shiftY = ARROW_Y * e
+                if (t > 0.72f) fadeTarget = 0f
             }
         } else if (fadeTarget > 0f) {
             // A slow sway while parked; a finger drag adds to it.
             yaw = SIDE_YAW + userYaw + 7f * sin(nanos / 1e9f * 0.6f)
             pitch = SIDE_PITCH + userPitch
         }
-        gl.yaw = yaw; gl.pitch = pitch; gl.zoom = zoom
+        gl.yaw = yaw; gl.pitch = pitch; gl.zoom = zoom; gl.shiftX = shiftX; gl.shiftY = shiftY
 
         if (onDebug != null && nanos / 1_000_000 - debugAt > 500) {
             debugAt = nanos / 1_000_000
@@ -185,10 +189,11 @@ class CarGarage(context: Context, @Suppress("UNUSED_PARAMETER") useSurface: Bool
     companion object {
         private const val SIDE_YAW = 24f     // front quarter view, front to the left
         private const val SIDE_PITCH = 10f
-        private const val REAR_YAW = -90f    // looking from behind, the way a drive view does
-        private const val REAR_PITCH = 52f
+        private const val END_PITCH = 38f    // the camera lifts a little as it pulls back
+        private const val ARROW_X = 0.38f    // where the arrow sits on the car's map, in screen units
+        private const val ARROW_Y = -0.34f
         private const val HOLD = 0.8f        // seconds showing the side view before turning
-        private const val END_ZOOM = 0.4f   // how small the car ends up when the map takes over
-        private const val SWEEP = 2.0f       // seconds for the camera to swing round
+        private const val END_ZOOM = 0.1f   // how small the car ends up when the map takes over
+        private const val SWEEP = 1.9f       // seconds for the camera to swing round
     }
 }

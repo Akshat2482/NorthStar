@@ -421,13 +421,24 @@ object NavEngine {
         changed()
     }
 
+    private var pendingStart = false
+
     fun startNavigation() {
         val chosen = route ?: return
         if (location == null) {
-            message("Waiting for your location. Allow location access to navigate.")
+            // No fix yet: begin as soon as one arrives instead of silently doing nothing.
+            message("Waiting for your location. Navigation starts as soon as it is found.")
+            pendingStart = true
             startLocation()
+            main.postDelayed({
+                if (pendingStart) {
+                    pendingStart = false
+                    message("No location yet. Check location is on, or use Preview.")
+                }
+            }, 20_000)
             return
         }
+        pendingStart = false
         stopSimulation()
         guidance = Guidance(chosen)
         announced = -1
@@ -704,6 +715,7 @@ object NavEngine {
         location = point
         accuracy = fix.accuracy.toDouble()
         fixTime = SystemClock.elapsedRealtime()
+        if (pendingStart && mode == Mode.IDLE && route != null) { pendingStart = false; main.post { startNavigation() } }
         speed = if (fix.hasSpeed()) fix.speed.toDouble() else 0.0
         course = if (fix.hasBearing() && fix.hasSpeed() && fix.speed > 3f) fix.bearing.toDouble() else null
         if (mode != Mode.SIMULATING) {

@@ -27,6 +27,8 @@ class GarageGl {
     @Volatile var yaw = 24f
     @Volatile var pitch = 10f
     @Volatile var zoom = 1f
+    @Volatile var shiftX = 0f
+    @Volatile var shiftY = 0f
     @Volatile var active = false
     @Volatile var status = "starting"
     @Volatile var frames = 0
@@ -47,7 +49,7 @@ class GarageGl {
 
     private class Part(
         val pos: Int, val nrm: Int, val col: Int, val idx: Int, val count: Int,
-        val emit: FloatArray, val spec: Float,
+        val emit: FloatArray, val spec: Float, val env: Float, val glass: Boolean,
     )
 
     fun setModel(data: ByteArray) = handler.post { modelData = data; upload(); wake() }
@@ -177,8 +179,10 @@ class GarageGl {
                     buffer(GLES30.GL_ARRAY_BUFFER, direct(bb, co, pc * 4)),
                     buffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, direct(bb, io, ic * 4)),
                     ic,
-                    when (kind) { 2 -> floatArrayOf(0.9f, 0.88f, 0.8f); 3 -> floatArrayOf(0.85f, 0.02f, 0.03f); else -> floatArrayOf(0f, 0f, 0f) },
-                    when (kind) { 0 -> 0.45f; 1 -> 0.1f; else -> 0f },
+                    when (kind) { 2 -> floatArrayOf(0.9f, 0.88f, 0.8f); 3 -> floatArrayOf(0.65f, 0.02f, 0.03f); else -> floatArrayOf(0f, 0f, 0f) },
+                    when (kind) { 0 -> 0.5f; 1 -> 0.1f; 5 -> 0.8f; else -> 0f },
+                    when (kind) { 0 -> 0.3f; 5 -> 0.5f; else -> 0f },
+                    kind == 4,
                 )
             }
             parts = list
@@ -215,6 +219,12 @@ class GarageGl {
             val visibleWidth = 2f * distance * tan(Math.toRadians(20.0)).toFloat() * aspect
             val s = visibleWidth * 0.5f / 4.61f * zoom
             val proj = FloatArray(16); Matrix.perspectiveM(proj, 0, 40f, aspect, 0.5f, 40f)
+            if (shiftX != 0f || shiftY != 0f) {   // slide the car across the screen (towards where the arrow is)
+                val shifted = FloatArray(16); val slide = FloatArray(16)
+                Matrix.setIdentityM(slide, 0); Matrix.translateM(slide, 0, shiftX, shiftY, 0f)
+                Matrix.multiplyMM(shifted, 0, slide, 0, proj, 0)
+                System.arraycopy(shifted, 0, proj, 0, 16)
+            }
             val model = FloatArray(16); val tmp = FloatArray(16); val tmp2 = FloatArray(16)
             // model = Rx(pitch) * Ry(yaw) * S * T(-centre) * base
             Matrix.setIdentityM(tmp, 0); Matrix.translateM(tmp, 0, -3.515f, -0.84f, 0f)
@@ -231,8 +241,14 @@ class GarageGl {
             GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(program, "uMvp"), 1, false, mvp, 0)
             GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(program, "uMv"), 1, false, mv, 0)
             val uEmit = GLES30.glGetUniformLocation(program, "uEmit"); val uSpec = GLES30.glGetUniformLocation(program, "uSpec")
-            for (p in parts) {
+            val uEnv = GLES30.glGetUniformLocation(program, "uEnv"); val uGlass = GLES30.glGetUniformLocation(program, "uGlass")
+            // Solid parts first, then the windows blended over them so you can see in.
+            for (pass in 0..1) for (p in parts) {
+                if (p.glass != (pass == 1)) continue
+                if (p.glass) { GLES30.glEnable(GLES30.GL_BLEND); GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA); GLES30.glDepthMask(false) }
+                else { GLES30.glDisable(GLES30.GL_BLEND); GLES30.glDepthMask(true) }
                 GLES30.glUniform3fv(uEmit, 1, p.emit, 0); GLES30.glUniform1f(uSpec, p.spec)
+                GLES30.glUniform1f(uEnv, p.env); GLES30.glUniform1f(uGlass, if (p.glass) 1f else 0f)
                 GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, p.pos)
                 GLES30.glEnableVertexAttribArray(0); GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, 0, 0)
                 GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, p.nrm)
@@ -243,6 +259,7 @@ class GarageGl {
                 GLES30.glDrawElements(GLES30.GL_TRIANGLES, p.count, GLES30.GL_UNSIGNED_INT, 0)
             }
         }
+        GLES30.glDepthMask(true); GLES30.glDisable(GLES30.GL_BLEND)
         EGL14.eglSwapBuffers(d, es)
         frames++
     }
@@ -256,7 +273,7 @@ void main() { gl_Position = uMvp * vec4(aPos, 1.0); vN = mat3(uMv) * aNrm; vC = 
         private const val FRAGMENT = """#version 300 es
 precision mediump float;
 in vec3 vN; in vec4 vC; out vec4 o;
-uniform vec3 uEmit; uniform float uSpec;
+uniform vec3 uEmit; uniform float uSpec; uniform float uEnv; uniform float uGlass;
 void main() {
     vec3 n = normalize(vN);
     vec3 l1 = normalize(vec3(-0.45, 0.75, 0.65));
@@ -266,8 +283,15 @@ void main() {
     float amb = mix(0.18, 0.42, n.y * 0.5 + 0.5);
     vec3 h = normalize(l1 + vec3(0.0, 0.0, 1.0));
     float sp = pow(max(dot(n, h), 0.0), 48.0) * uSpec;
-    vec3 c = vC.rgb * (amb + d) + vec3(sp) + uEmit;
-    o = vec4(pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
+    vec3 env = mix(vec3(0.02, 0.03, 0.05), vec3(0.55, 0.65, 0.8), n.y * 0.5 + 0.5);
+    float fres = pow(1.0 - clamp(n.z, 0.0, 1.0), 3.0);
+    vec3 c = vC.rgb * (amb + d) + vec3(sp) + uEmit + env * uEnv * (0.3 + 0.7 * fres);
+    float a = 1.0;
+    if (uGlass > 0.5) {   // tinted window: reflects the sky, mostly clear in the middle
+        c = vec3(0.015, 0.025, 0.04) + env * (0.2 + 0.7 * fres) + vec3(sp) * 1.6;
+        a = 0.35 + 0.55 * fres;
+    }
+    o = vec4(pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2)), a);
 }"""
     }
 }
