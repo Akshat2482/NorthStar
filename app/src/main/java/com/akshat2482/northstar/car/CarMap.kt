@@ -42,6 +42,13 @@ class CarMap(
     private var lanes: CarLanes? = null
     private var hazard: android.widget.TextView? = null
     var scene: MapScene? = null; private set
+    private var garage: CarGarage? = null
+    /** Called when the garage appears or goes away, so the car's buttons can change. */
+    var onGarageChange: (() -> Unit)? = null
+    private var dismissed = false
+    private var showAfterTrip = false
+    private var wasDriving = false
+    private var lastDestination: Any? = null
 
     private var width = 0
     private var height = 0
@@ -93,11 +100,14 @@ class CarMap(
             }
             visibility = android.view.View.GONE
         }
+        val garageView = CarGarage(screen.context)
+        garage = garageView
         val layout = FrameLayout(screen.context).apply {
             addView(view, FrameLayout.LayoutParams(-1, -1))
             addView(speedCard, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END))
             addView(laneCard, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START))
             addView(hazardPill, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+            addView(garageView, FrameLayout.LayoutParams(-1, -1))
             addView(com.akshat2482.northstar.assistant.AssistantOverlay(screen.context), FrameLayout.LayoutParams(-1, -1))
         }
         screen.setContentView(layout)
@@ -169,7 +179,51 @@ class CarMap(
         scene?.pinch(ln(scaleFactor.toDouble()) / ln(2.0))
     }
 
+    val garageWanted: Boolean get() = garage?.wanted == true
+
+    /** The map button in the garage: go to the map to choose where to drive. */
+    fun dismissGarage() {
+        dismissed = true
+        showAfterTrip = false
+        garage?.hide()
+        onGarageChange?.invoke()
+    }
+
+    /** Parked or trip over: show the car. Trip starting: swing the camera round and switch to the map. */
+    private fun updateGarage() {
+        val g = garage ?: return
+        val driving = NavEngine.driving
+        if (NavEngine.destination !== lastDestination) {
+            lastDestination = NavEngine.destination
+            if (lastDestination != null) showAfterTrip = false
+        }
+        if (driving && !wasDriving) {
+            wasDriving = true
+            dismissed = false
+            showAfterTrip = false
+            g.launch { onGarageChange?.invoke() }
+            onGarageChange?.invoke()
+            return
+        }
+        if (!driving && wasDriving) {
+            wasDriving = false
+            dismissed = false
+            showAfterTrip = true
+        }
+        if (driving) return
+        val mph = NavEngine.currentSpeed * 2.23694
+        val parked = mph < 1.0 && (NavEngine.destination == null || showAfterTrip)
+        if (parked && !dismissed && !g.wanted) {
+            g.show()
+            onGarageChange?.invoke()
+        } else if (g.wanted && (mph > 4.0 || (NavEngine.destination != null && !showAfterTrip))) {
+            g.hide()
+            onGarageChange?.invoke()
+        }
+    }
+
     override fun onDriveChanged() {
+        updateGarage()
         scene?.render()
         placeSpeed()
         speed?.show(
@@ -205,6 +259,7 @@ class CarMap(
         mapView = null
         speed = null
         lanes = null
+        garage = null
         hazard = null
         presentation?.dismiss()
         presentation = null

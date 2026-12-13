@@ -30,6 +30,7 @@ class DriveScreen(context: CarContext, private val carMap: CarMap) : Screen(cont
     private var lastMode = NavEngine.mode
 
     init {
+        carMap.onGarageChange = { invalidate() }
         navigation.setNavigationManagerCallback(object : NavigationManagerCallback {
             override fun onStopNavigation() = NavEngine.stop()
             override fun onAutoDriveEnabled() = NavEngine.startSimulation()
@@ -136,6 +137,11 @@ class DriveScreen(context: CarContext, private val carMap: CarMap) : Screen(cont
         // Two round buttons: back to the driving view, and 2D / 3D (it shows the view you would switch to).
         val flat = carMap.scene?.flat == true
         val mapActions = ActionStrip.Builder()
+        if (carMap.garageWanted) {
+            // In the garage the only way on is the map button at the top right.
+            mapActions.addAction(mapButton(R.drawable.ic_map) { carMap.dismissGarage() })
+                .addAction(mapButton(R.drawable.ic_mic) { Assistant.activate() })
+        } else mapActions
             .addAction(mapButton(R.drawable.ic_mic) { Assistant.activate() })
             .addAction(mapButton(R.drawable.ic_locate) { carMap.scene?.recenter() })
             .addAction(
