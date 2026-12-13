@@ -23,8 +23,13 @@ import kotlin.math.tan
  * The car-screen "garage": a real 3D model of the car on a dark backdrop, shown when you are parked or a trip is
  * over. When a trip starts the camera swings from the side view round behind the car, then the map takes over.
  */
-class CarGarage(context: Context) : FrameLayout(context) {
+class CarGarage(context: Context, private val useSurface: Boolean = false) : FrameLayout(context) {
     private val texture = TextureView(context)
+    private val surface = android.view.SurfaceView(context)
+    /** Progress / problem text for the phone test screen. */
+    var onDebug: ((String) -> Unit)? = null
+    private var frames = 0
+    private var debugAt = 0L
     private var viewer: ModelViewer? = null
     private var ready = false
     private var failed = false
@@ -57,13 +62,17 @@ class CarGarage(context: Context) : FrameLayout(context) {
 
     init {
         setBackgroundColor(Color.parseColor("#0d1015"))
-        addView(texture, LayoutParams(-1, -1))
+        if (useSurface) {
+            surface.setZOrderMediaOverlay(true)
+            addView(surface, LayoutParams(-1, -1))
+        } else addView(texture, LayoutParams(-1, -1))
         addView(note, LayoutParams(-2, -2, android.view.Gravity.CENTER))
         visibility = GONE
         alpha = 0f
     }
 
     private fun say(text: String?) {
+        onDebug?.invoke(text.orEmpty())
         note.text = text.orEmpty()
         note.visibility = if (text == null) GONE else VISIBLE
     }
@@ -80,7 +89,8 @@ class CarGarage(context: Context) : FrameLayout(context) {
                 .orbitHomePosition(0f, 0f, DISTANCE)
                 .viewport(width.coerceAtLeast(1), height.coerceAtLeast(1))
                 .build(Manipulator.Mode.ORBIT)
-            val v = ModelViewer(texture, manipulator = manipulator)
+            val v = if (useSurface) ModelViewer(surface, manipulator = manipulator)
+                else ModelViewer(texture, manipulator = manipulator)
             viewer = v
             v.renderer.clearOptions = Renderer.ClearOptions().apply {
                 clear = true
@@ -197,6 +207,18 @@ class CarGarage(context: Context) : FrameLayout(context) {
             yaw = SIDE_YAW + 7f * sin(nanos / 1e9f * 0.6f)
         }
         applyPose()
+        frames++
+        if (onDebug != null && nanos / 1_000_000 - debugAt > 500) {
+            debugAt = nanos / 1_000_000
+            val v = viewer
+            onDebug?.invoke(
+                "garage frames=$frames ready=$ready failed=$failed " +
+                    (if (useSurface) "surface ${surface.width}x${surface.height} valid=${surface.holder.surface.isValid}"
+                    else "texture ${texture.width}x${texture.height} avail=${texture.isAvailable}") +
+                    " asset=${v?.asset != null} entities=${v?.asset?.entities?.size} " +
+                    "pose yaw=${yaw.toInt()} pitch=${pitch.toInt()} fade=${"%.2f".format(fade)}",
+            )
+        }
     }
 
     private fun applyPose() {

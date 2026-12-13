@@ -544,7 +544,7 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
     /** Test view of the 3D car on the phone: MAP closes it, SWEEP plays the trip-start camera move. */
     private fun openGarage() {
         garageLayer?.visibility = View.VISIBLE
-        val view = garage ?: com.akshat2482.northstar.car.CarGarage(this).also { g ->
+        val view = garage ?: com.akshat2482.northstar.car.CarGarage(this, useSurface = true).also { g ->
             garage = g
             val layer = FrameLayout(this)
             garageLayer = layer
@@ -561,6 +561,12 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
                     topMargin = dp(44); rightMargin = dp(right)
                 })
             }
+            val info = TextView(this).apply {
+                setTextColor(android.graphics.Color.parseColor("#9aa3ad")); textSize = 11f
+                typeface = android.graphics.Typeface.MONOSPACE
+            }
+            layer.addView(info, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(dp(14), 0, dp(14), dp(14)) })
+            g.onDebug = { text -> info.text = text }
             pill("MAP", 14) { g.hide(); layer.visibility = View.GONE }
             pill("SWEEP", 84) { g.launch { layer.visibility = View.GONE } }
             addContentView(layer, android.view.ViewGroup.LayoutParams(-1, -1))
