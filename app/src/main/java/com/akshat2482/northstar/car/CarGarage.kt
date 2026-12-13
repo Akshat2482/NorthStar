@@ -159,13 +159,17 @@ class CarGarage(context: Context, @Suppress("UNUSED_PARAMETER") useSurface: Bool
                 onSweepDone = null
             } else if (t > 0f) {
                 val e = t * t * (3f - 2f * t)
-                // No spinning: the camera simply pulls back, the car shrinks toward where the arrow sits,
-                // and the map (with the arrow at the same size) fades in underneath.
-                yaw = SIDE_YAW + userYaw
-                pitch = (SIDE_PITCH + userPitch) + (END_PITCH - SIDE_PITCH - userPitch) * e
-                zoom = 1f + (END_ZOOM - 1f) * e
-                shiftX = ARROW_X * e; shiftY = ARROW_Y * e
-                if (t > 0.72f) fadeTarget = 0f
+                // 1) turn the car to point straight up the screen, 2) rise to look down on it from above,
+                // 3) pull back until it is the size of the arrow, with the map fading in underneath.
+                fun ease(x: Float): Float { val c = x.coerceIn(0f, 1f); return c * c * (3f - 2f * c) }
+                val turn = ease(t / 0.28f); val rise = ease((t - 0.26f) / 0.3f); val back = ease((t - 0.5f) / 0.5f)
+                val yaw0 = SIDE_YAW + userYaw; val pitch0 = SIDE_PITCH + userPitch
+                yaw = yaw0 + (HEAD_YAW - yaw0) * turn
+                val tilted = pitch0 + (HEAD_PITCH - pitch0) * turn
+                pitch = tilted + (TOP_PITCH - tilted) * rise
+                zoom = 1f + (END_ZOOM - 1f) * back
+                shiftX = ARROW_X * back; shiftY = ARROW_Y * back
+                if (t > 0.82f) fadeTarget = 0f
             }
         } else if (fadeTarget > 0f) {
             // A slow sway while parked; a finger drag adds to it.
@@ -189,11 +193,13 @@ class CarGarage(context: Context, @Suppress("UNUSED_PARAMETER") useSurface: Bool
     companion object {
         private const val SIDE_YAW = 24f     // front quarter view, front to the left
         private const val SIDE_PITCH = 10f
-        private const val END_PITCH = 38f    // the camera lifts a little as it pulls back
+        private const val HEAD_YAW = -90f    // the car turned to point straight up the screen
+        private const val HEAD_PITCH = 14f
+        private const val TOP_PITCH = 88f    // looking straight down on it
         private const val ARROW_X = 0.38f    // where the arrow sits on the car's map, in screen units
         private const val ARROW_Y = -0.34f
         private const val HOLD = 0.8f        // seconds showing the side view before turning
         private const val END_ZOOM = 0.1f   // how small the car ends up when the map takes over
-        private const val SWEEP = 1.9f       // seconds for the camera to swing round
+        private const val SWEEP = 2.8f       // seconds for the camera to swing round
     }
 }
