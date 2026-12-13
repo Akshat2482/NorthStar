@@ -171,7 +171,7 @@ class CarMap(
     override fun onSurfaceDestroyed(surfaceContainer: SurfaceContainer) = release()
 
     override fun onScroll(distanceX: Float, distanceY: Float) {
-        scene?.scrollBy(distanceX, distanceY)
+        if (garageWanted) garage?.drag(distanceX, distanceY) else scene?.scrollBy(distanceX, distanceY)
     }
 
     override fun onScale(focusX: Float, focusY: Float, scaleFactor: Float) {

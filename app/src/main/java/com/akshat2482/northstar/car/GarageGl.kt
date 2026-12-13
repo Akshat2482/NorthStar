@@ -26,6 +26,7 @@ class GarageGl {
 
     @Volatile var yaw = 24f
     @Volatile var pitch = 10f
+    @Volatile var zoom = 1f
     @Volatile var active = false
     @Volatile var status = "starting"
     @Volatile var frames = 0
@@ -212,7 +213,7 @@ class GarageGl {
             val aspect = width.toFloat() / height
             val distance = 6f
             val visibleWidth = 2f * distance * tan(Math.toRadians(20.0)).toFloat() * aspect
-            val s = visibleWidth * 0.5f / 4.61f
+            val s = visibleWidth * 0.5f / 4.61f * zoom
             val proj = FloatArray(16); Matrix.perspectiveM(proj, 0, 40f, aspect, 0.5f, 40f)
             val model = FloatArray(16); val tmp = FloatArray(16); val tmp2 = FloatArray(16)
             // model = Rx(pitch) * Ry(yaw) * S * T(-centre) * base
