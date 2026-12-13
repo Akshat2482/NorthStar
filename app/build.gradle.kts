@@ -56,9 +56,5 @@ dependencies {
     implementation("androidx.car.app:app:1.4.0")
     implementation("androidx.car.app:app-projected:1.4.0")
     implementation("com.mapbox.maps:android-ndk27:11.36.1")
-    // Draws the 3D car model (Android Auto garage view).
-    implementation("com.google.android.filament:filament-android:1.51.0")
-    implementation("com.google.android.filament:gltfio-android:1.51.0")
-    implementation("com.google.android.filament:filament-utils-android:1.51.0")
     testImplementation("junit:junit:4.13.2")
 }

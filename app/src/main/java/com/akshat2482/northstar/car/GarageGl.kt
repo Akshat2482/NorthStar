@@ -1,0 +1,272 @@
+package com.akshat2482.northstar.car
+
+import android.graphics.SurfaceTexture
+import android.opengl.EGL14
+import android.opengl.EGLConfig
+import android.opengl.EGLContext
+import android.opengl.EGLDisplay
+import android.opengl.EGLSurface
+import android.opengl.GLES30
+import android.opengl.Matrix
+import android.os.Handler
+import android.os.HandlerThread
+import android.view.Surface
+import org.json.JSONObject
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.tan
+
+/**
+ * A small OpenGL ES 3 renderer for the garage car. It draws the bundled car model (a .glb file with vertex colours)
+ * on its own thread into a TextureView's surface, so it works on the phone and inside the car's display alike.
+ */
+class GarageGl {
+    private val thread = HandlerThread("garage-gl").apply { start() }
+    private val handler = Handler(thread.looper)
+
+    @Volatile var yaw = 24f
+    @Volatile var pitch = 10f
+    @Volatile var active = false
+    @Volatile var status = "starting"
+    @Volatile var frames = 0
+
+    private var display: EGLDisplay? = null
+    private var context: EGLContext? = null
+    private var eglSurface: EGLSurface? = null
+    private var surface: Surface? = null
+    private var ready = false
+    private var looping = false
+    private var width = 1
+    private var height = 1
+
+    private var modelData: ByteArray? = null
+    private var program = 0
+    private var parts = emptyList<Part>()
+    private var base = FloatArray(16)
+
+    private class Part(
+        val pos: Int, val nrm: Int, val col: Int, val idx: Int, val count: Int,
+        val emit: FloatArray, val spec: Float,
+    )
+
+    fun setModel(data: ByteArray) = handler.post { modelData = data; upload(); wake() }
+    fun start(st: SurfaceTexture, w: Int, h: Int) = handler.post {
+        width = w; height = h
+        try { initEgl(st); upload(); kick() } catch (e: Throwable) { status = "GL error: ${e.message}" }
+    }
+    fun resize(w: Int, h: Int) { handler.post { width = w; height = h } }
+    fun stop() { handler.post { release() } }
+    fun wake() { handler.post { kick() } }
+
+    private fun kick() {
+        if (looping || !ready) return
+        looping = true
+        handler.post(loop)
+    }
+
+    private val loop = object : Runnable {
+        override fun run() {
+            if (!active || !ready) { looping = false; return }
+            try { draw() } catch (e: Throwable) { status = "draw error: ${e.message}"; looping = false; return }
+            handler.postDelayed(this, 8)
+        }
+    }
+
+    private fun initEgl(st: SurfaceTexture) {
+        release()
+        val d = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+        val ver = IntArray(2)
+        check(EGL14.eglInitialize(d, ver, 0, ver, 1)) { "eglInitialize" }
+        fun choose(samples: Int): EGLConfig? {
+            val attrs = ArrayList<Int>().apply {
+                addAll(listOf(EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+                    EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8,
+                    EGL14.EGL_DEPTH_SIZE, 16))
+                if (samples > 0) addAll(listOf(EGL14.EGL_SAMPLE_BUFFERS, 1, EGL14.EGL_SAMPLES, samples))
+                add(EGL14.EGL_NONE)
+            }.toIntArray()
+            val cfg = arrayOfNulls<EGLConfig>(1); val n = IntArray(1)
+            return if (EGL14.eglChooseConfig(d, attrs, 0, cfg, 0, 1, n, 0) && n[0] > 0) cfg[0] else null
+        }
+        val config = choose(4) ?: choose(0) ?: error("no EGL config")
+        val ctx = EGL14.eglCreateContext(d, config, EGL14.EGL_NO_CONTEXT, intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE), 0)
+        check(ctx != EGL14.EGL_NO_CONTEXT) { "eglCreateContext" }
+        val s = Surface(st)
+        val es = EGL14.eglCreateWindowSurface(d, config, s, intArrayOf(EGL14.EGL_NONE), 0)
+        check(es != EGL14.EGL_NO_SURFACE) { "eglCreateWindowSurface" }
+        check(EGL14.eglMakeCurrent(d, es, es, ctx)) { "eglMakeCurrent" }
+        display = d; context = ctx; eglSurface = es; surface = s
+        program = buildProgram()
+        ready = true
+        status = "GL ready"
+    }
+
+    private fun release() {
+        ready = false; looping = false
+        val d = display
+        if (d != null) {
+            EGL14.eglMakeCurrent(d, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+            eglSurface?.let { EGL14.eglDestroySurface(d, it) }
+            context?.let { EGL14.eglDestroyContext(d, it) }
+            EGL14.eglTerminate(d)
+        }
+        surface?.release()
+        display = null; context = null; eglSurface = null; surface = null
+        parts = emptyList()
+    }
+
+    private fun shader(type: Int, src: String): Int {
+        val s = GLES30.glCreateShader(type)
+        GLES30.glShaderSource(s, src); GLES30.glCompileShader(s)
+        val ok = IntArray(1); GLES30.glGetShaderiv(s, GLES30.GL_COMPILE_STATUS, ok, 0)
+        check(ok[0] != 0) { "shader: " + GLES30.glGetShaderInfoLog(s) }
+        return s
+    }
+
+    private fun buildProgram(): Int {
+        val p = GLES30.glCreateProgram()
+        GLES30.glAttachShader(p, shader(GLES30.GL_VERTEX_SHADER, VERTEX))
+        GLES30.glAttachShader(p, shader(GLES30.GL_FRAGMENT_SHADER, FRAGMENT))
+        GLES30.glLinkProgram(p)
+        val ok = IntArray(1); GLES30.glGetProgramiv(p, GLES30.GL_LINK_STATUS, ok, 0)
+        check(ok[0] != 0) { "link: " + GLES30.glGetProgramInfoLog(p) }
+        return p
+    }
+
+    private fun direct(src: ByteBuffer, offset: Int, length: Int): ByteBuffer {
+        val out = ByteBuffer.allocateDirect(length).order(ByteOrder.nativeOrder())
+        val dup = src.duplicate(); dup.position(offset); dup.limit(offset + length)
+        out.put(dup); out.rewind()
+        return out
+    }
+
+    /** Reads the .glb (JSON + binary chunks) and puts every piece of the car on the graphics card. */
+    private fun upload() {
+        val data = modelData ?: return
+        if (!ready) return
+        try {
+            val bb = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
+            val jsonLen = bb.getInt(12)
+            val json = JSONObject(String(data, 20, jsonLen, Charsets.UTF_8))
+            val binStart = 20 + jsonLen + 8
+            val accessors = json.getJSONArray("accessors")
+            val views = json.getJSONArray("bufferViews")
+            fun range(i: Int): Pair<Int, Int> {
+                val a = accessors.getJSONObject(i); val v = views.getJSONObject(a.getInt("bufferView"))
+                return Pair(binStart + v.optInt("byteOffset", 0) + a.optInt("byteOffset", 0), a.getInt("count"))
+            }
+            fun buffer(target: Int, buf: ByteBuffer): Int {
+                val id = IntArray(1); GLES30.glGenBuffers(1, id, 0)
+                GLES30.glBindBuffer(target, id[0])
+                GLES30.glBufferData(target, buf.remaining(), buf, GLES30.GL_STATIC_DRAW)
+                return id[0]
+            }
+            val list = ArrayList<Part>()
+            val prims = json.getJSONArray("meshes").getJSONObject(0).getJSONArray("primitives")
+            for (k in 0 until prims.length()) {
+                val p = prims.getJSONObject(k); val at = p.getJSONObject("attributes")
+                val (po, pc) = range(at.getInt("POSITION"))
+                val (no, _) = range(at.getInt("NORMAL"))
+                val (co, _) = range(at.getInt("COLOR_0"))
+                val (io, ic) = range(p.getInt("indices"))
+                val kind = p.optInt("material", 1)
+                list += Part(
+                    buffer(GLES30.GL_ARRAY_BUFFER, direct(bb, po, pc * 12)),
+                    buffer(GLES30.GL_ARRAY_BUFFER, direct(bb, no, pc * 12)),
+                    buffer(GLES30.GL_ARRAY_BUFFER, direct(bb, co, pc * 4)),
+                    buffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, direct(bb, io, ic * 4)),
+                    ic,
+                    when (kind) { 2 -> floatArrayOf(0.9f, 0.88f, 0.8f); 3 -> floatArrayOf(0.85f, 0.02f, 0.03f); else -> floatArrayOf(0f, 0f, 0f) },
+                    when (kind) { 0 -> 0.45f; 1 -> 0.1f; else -> 0f },
+                )
+            }
+            parts = list
+            // The model's own placement: it is stored lying on its back and is turned upright here.
+            val node = json.getJSONArray("nodes").getJSONObject(0)
+            val q = node.getJSONArray("rotation"); val t = node.getJSONArray("translation")
+            base = quaternionMatrix(q.getDouble(0).toFloat(), q.getDouble(1).toFloat(), q.getDouble(2).toFloat(), q.getDouble(3).toFloat(),
+                t.getDouble(0).toFloat(), t.getDouble(1).toFloat(), t.getDouble(2).toFloat())
+            status = "model ready: ${list.size} parts, ${list.sumOf { it.count } / 3} triangles"
+        } catch (e: Throwable) {
+            status = "model error: ${e.javaClass.simpleName} ${e.message}"
+        }
+    }
+
+    private fun quaternionMatrix(x: Float, y: Float, z: Float, w: Float, tx: Float, ty: Float, tz: Float): FloatArray {
+        val m = FloatArray(16)
+        m[0] = 1 - 2 * (y * y + z * z); m[1] = 2 * (x * y + z * w); m[2] = 2 * (x * z - y * w)
+        m[4] = 2 * (x * y - z * w); m[5] = 1 - 2 * (x * x + z * z); m[6] = 2 * (y * z + x * w)
+        m[8] = 2 * (x * z + y * w); m[9] = 2 * (y * z - x * w); m[10] = 1 - 2 * (x * x + y * y)
+        m[12] = tx; m[13] = ty; m[14] = tz; m[15] = 1f
+        return m
+    }
+
+    private fun draw() {
+        val d = display ?: return; val es = eglSurface ?: return
+        GLES30.glViewport(0, 0, width, height)
+        GLES30.glClearColor(0.05f, 0.063f, 0.082f, 1f)
+        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
+        if (parts.isNotEmpty()) {
+            GLES30.glEnable(GLES30.GL_DEPTH_TEST)
+            GLES30.glUseProgram(program)
+            val aspect = width.toFloat() / height
+            val distance = 6f
+            val visibleWidth = 2f * distance * tan(Math.toRadians(20.0)).toFloat() * aspect
+            val s = visibleWidth * 0.5f / 4.61f
+            val proj = FloatArray(16); Matrix.perspectiveM(proj, 0, 40f, aspect, 0.5f, 40f)
+            val model = FloatArray(16); val tmp = FloatArray(16); val tmp2 = FloatArray(16)
+            // model = Rx(pitch) * Ry(yaw) * S * T(-centre) * base
+            Matrix.setIdentityM(tmp, 0); Matrix.translateM(tmp, 0, -3.515f, -0.84f, 0f)
+            Matrix.multiplyMM(tmp2, 0, tmp, 0, base, 0)
+            Matrix.setIdentityM(tmp, 0); Matrix.scaleM(tmp, 0, s, s, s)
+            Matrix.multiplyMM(model, 0, tmp, 0, tmp2, 0)
+            Matrix.setRotateM(tmp, 0, yaw, 0f, 1f, 0f)
+            Matrix.multiplyMM(tmp2, 0, tmp, 0, model, 0)
+            Matrix.setRotateM(tmp, 0, pitch, 1f, 0f, 0f)
+            Matrix.multiplyMM(model, 0, tmp, 0, tmp2, 0)
+            val view = FloatArray(16); Matrix.setIdentityM(view, 0); Matrix.translateM(view, 0, 0f, 0f, -distance)
+            val mv = FloatArray(16); Matrix.multiplyMM(mv, 0, view, 0, model, 0)
+            val mvp = FloatArray(16); Matrix.multiplyMM(mvp, 0, proj, 0, mv, 0)
+            GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(program, "uMvp"), 1, false, mvp, 0)
+            GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(program, "uMv"), 1, false, mv, 0)
+            val uEmit = GLES30.glGetUniformLocation(program, "uEmit"); val uSpec = GLES30.glGetUniformLocation(program, "uSpec")
+            for (p in parts) {
+                GLES30.glUniform3fv(uEmit, 1, p.emit, 0); GLES30.glUniform1f(uSpec, p.spec)
+                GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, p.pos)
+                GLES30.glEnableVertexAttribArray(0); GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, 0, 0)
+                GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, p.nrm)
+                GLES30.glEnableVertexAttribArray(1); GLES30.glVertexAttribPointer(1, 3, GLES30.GL_FLOAT, false, 0, 0)
+                GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, p.col)
+                GLES30.glEnableVertexAttribArray(2); GLES30.glVertexAttribPointer(2, 4, GLES30.GL_UNSIGNED_BYTE, true, 0, 0)
+                GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, p.idx)
+                GLES30.glDrawElements(GLES30.GL_TRIANGLES, p.count, GLES30.GL_UNSIGNED_INT, 0)
+            }
+        }
+        EGL14.eglSwapBuffers(d, es)
+        frames++
+    }
+
+    companion object {
+        private const val VERTEX = """#version 300 es
+uniform mat4 uMvp; uniform mat4 uMv;
+layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNrm; layout(location=2) in vec4 aCol;
+out vec3 vN; out vec4 vC;
+void main() { gl_Position = uMvp * vec4(aPos, 1.0); vN = mat3(uMv) * aNrm; vC = aCol; }"""
+        private const val FRAGMENT = """#version 300 es
+precision mediump float;
+in vec3 vN; in vec4 vC; out vec4 o;
+uniform vec3 uEmit; uniform float uSpec;
+void main() {
+    vec3 n = normalize(vN);
+    vec3 l1 = normalize(vec3(-0.45, 0.75, 0.65));
+    vec3 l2 = normalize(vec3(0.7, 0.25, 0.35));
+    vec3 l3 = normalize(vec3(0.0, 0.3, -0.9));
+    float d = max(dot(n, l1), 0.0) * 0.85 + max(dot(n, l2), 0.0) * 0.35 + max(dot(n, l3), 0.0) * 0.25;
+    float amb = mix(0.18, 0.42, n.y * 0.5 + 0.5);
+    vec3 h = normalize(l1 + vec3(0.0, 0.0, 1.0));
+    float sp = pow(max(dot(n, h), 0.0), 48.0) * uSpec;
+    vec3 c = vC.rgb * (amb + d) + vec3(sp) + uEmit;
+    o = vec4(pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
+}"""
+    }
+}
