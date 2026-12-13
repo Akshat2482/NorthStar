@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Color
 import android.view.Choreographer
 import android.view.TextureView
+import com.google.android.filament.View
 import android.widget.FrameLayout
 import com.google.android.filament.EntityManager
 import com.google.android.filament.IndirectLight
@@ -76,6 +77,10 @@ class CarGarage(context: Context) : FrameLayout(context) {
                 clear = true
                 clearColor = floatArrayOf(0.05f, 0.063f, 0.082f, 1f)
             }
+            // Keep the drawing cheap: no extras, so it runs smoothly on modest phones.
+            v.view.ambientOcclusionOptions = View.AmbientOcclusionOptions().apply { enabled = false }
+            v.view.bloomOptions = View.BloomOptions().apply { enabled = false }
+            v.view.renderQuality = View.RenderQuality().apply { hdrColorBuffer = View.QualityLevel.LOW }
             // Soft light from all round plus a front fill, so the sides of the car are not black.
             v.scene.indirectLight = IndirectLight.Builder()
                 .irradiance(1, floatArrayOf(1f, 1f, 1f))

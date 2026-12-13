@@ -16,6 +16,8 @@ android {
         // Play needs a higher number on every upload.
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 1
         versionName = "1.0.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
+        // Phones are 64-bit ARM; leaving out the other chip types keeps the app far smaller.
+        ndk { abiFilters += "arm64-v8a" }
         buildConfigField("String", "MAPBOX_TOKEN", "\"${System.getenv("MAPBOX_TOKEN") ?: ""}\"")
     }
 

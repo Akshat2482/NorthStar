@@ -42,6 +42,7 @@ object Icons {
     val MINUS = "M5 12h14"
     val ROTATE_LEFT = "M4 8V4m0 4h4m-4 0a8 8 0 1 1-1 8"
     val ROTATE_RIGHT = "M20 8V4m0 4h-4m4 0a8 8 0 1 0 1 8"
+    val CAR = "M3 14l2-6a2 2 0 0 1 2-1.5h10A2 2 0 0 1 19 8l2 6M3 14h18v4H3zM6 18v2M18 18v2"
     val TILT = "M3 9l9-5 9 5-9 5-9-5ZM3 14l9 5 9-5"
     val SOUND = "M4 10v4h4l5 4V6l-5 4H4ZM17 9a5 5 0 0 1 0 6m2-9a9 9 0 0 1 0 12"
     val MIC = "M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3ZM6 11a6 6 0 0 0 12 0M12 17v4M9 21h6"

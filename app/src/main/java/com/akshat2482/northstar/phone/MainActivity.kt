@@ -82,6 +82,7 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
     private lateinit var tiltButton: FrameLayout
     private lateinit var micButton: FrameLayout
     private var assistantOverlay: AssistantOverlay? = null
+    private var garage: com.akshat2482.northstar.car.CarGarage? = null
     private var micAnswer: ((Boolean) -> Unit)? = null
     private lateinit var toast: TextView
     private lateinit var recenterButton: TextView
@@ -532,10 +533,37 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
             button(icon(Icons.ROTATE_RIGHT), "Rotate clockwise") { scene?.rotateBy(15.0) },
             tiltButton,
             button(icon(Icons.LOCATE), "My location") { locateMe() },
+            button(icon(Icons.CAR), "Garage") { openGarage() },
         ).apply {
             background = box(Palette.color("#eb121519"), Palette.color("#20ffffff"), 6)
             pad(this, 4, 4)
         }
+    }
+
+    /** Test view of the 3D car on the phone: MAP closes it, SWEEP plays the trip-start camera move. */
+    private fun openGarage() {
+        val view = garage ?: com.akshat2482.northstar.car.CarGarage(this).also { g ->
+            garage = g
+            val layer = FrameLayout(this)
+            layer.addView(g, FrameLayout.LayoutParams(-1, -1))
+            fun pill(text: String, right: Int, onClick: () -> Unit) = TextView(this).apply {
+                this.text = text
+                setTextColor(android.graphics.Color.WHITE)
+                textSize = 13f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                setPadding(dp(16), dp(9), dp(16), dp(9))
+                background = box(Palette.color("#cc1b1f24"), Palette.color("#40ffffff"), 20)
+                setOnClickListener { onClick() }
+                layer.addView(this, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
+                    topMargin = dp(44); rightMargin = dp(right)
+                })
+            }
+            pill("MAP", 14) { g.hide() }
+            pill("SWEEP", 84) { g.launch { } }
+            addContentView(layer, android.view.ViewGroup.LayoutParams(-1, -1))
+            layer.isClickable = false
+        }
+        view.show()
     }
 
     private fun buildGuidance(): LinearLayout {
