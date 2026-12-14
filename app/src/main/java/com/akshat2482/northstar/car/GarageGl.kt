@@ -341,7 +341,7 @@ class GarageGl {
         }
         if (system.pointCount > 0) {
             GLES30.glUniform3f(uCol, 1f, 1f, 1f); GLES30.glUniform1f(uRound, 1f)
-            GLES30.glUniform1f(uSize, (if (rain) 0.012f else 0.03f) * height * 6f)
+            GLES30.glUniform1f(uSize, (if (rain) 0.0045f else 0.011f) * height * 6f)
             system.points.position(0)
             GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, 16, system.points)
             system.points.position(3)

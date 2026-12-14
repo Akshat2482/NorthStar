@@ -74,9 +74,10 @@ class GarageWeather(private val heights: ByteArray?) {
             if (dy[i] <= ground) {
                 val onCar = ground > 0.05f
                 if (rain) {
-                    for (k in 0 until if (onCar) 3 else 2) {
-                        val a = rnd.nextFloat() * (2 * PI).toFloat(); val sp = 0.4f + rnd.nextFloat() * 0.8f
-                        spawn(dx[i], ground + 0.01f, dz[i], cos(a) * sp, 1.3f + rnd.nextFloat() * 1.6f, sin(a) * sp, 0.28f + rnd.nextFloat() * 0.2f)
+                    for (k in 0 until if (onCar) 2 else 1) {
+                        if (rnd.nextFloat() < 0.45f) continue
+                        val a = rnd.nextFloat() * (2 * PI).toFloat(); val sp = 0.12f + rnd.nextFloat() * 0.25f
+                        spawn(dx[i], ground + 0.01f, dz[i], cos(a) * sp, 0.45f + rnd.nextFloat() * 0.6f, sin(a) * sp, 0.14f + rnd.nextFloat() * 0.1f)
                     }
                     if (!onCar && rn < maxR && rnd.nextFloat() < 0.35f) { rx[rn] = dx[i]; rz[rn] = dz[i]; rage[rn] = 0f; rn++ }
                 } else {
