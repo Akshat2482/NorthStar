@@ -39,6 +39,8 @@ class CarGarage(context: Context, @Suppress("UNUSED_PARAMETER") useSurface: Bool
 
     private var sweepStart = 0L
     private var sweeping = false
+    /** Where the map's arrow is on screen, as [x, y] in -1..1 units; the car shrinks away to there. */
+    var arrowTarget: (() -> FloatArray?)? = null
     private var onSweepDone: (() -> Unit)? = null
     private var debugAt = 0L
 
@@ -168,7 +170,7 @@ class CarGarage(context: Context, @Suppress("UNUSED_PARAMETER") useSurface: Bool
                 val tilted = pitch0 + (HEAD_PITCH - pitch0) * turn
                 pitch = tilted + (TOP_PITCH - tilted) * rise
                 zoom = 1f + (END_ZOOM - 1f) * back
-                shiftX = ARROW_X * back; shiftY = ARROW_Y * back
+                val tgt = arrowTarget?.invoke(); shiftX = (tgt?.get(0) ?: ARROW_X) * back; shiftY = (tgt?.get(1) ?: ARROW_Y) * back
                 if (t > 0.82f) fadeTarget = 0f
             }
         } else if (fadeTarget > 0f) {

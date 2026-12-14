@@ -48,6 +48,7 @@ class CarMap(
     private var dismissed = false
     private var showAfterTrip = false
     private var wasDriving = false
+    private var lastMode = com.akshat2482.northstar.Mode.IDLE
     private var lastDestination: Any? = null
 
     private var width = 0
@@ -102,6 +103,16 @@ class CarMap(
         }
         val garageView = CarGarage(screen.context)
         garage = garageView
+        garageView.arrowTarget = {
+            if (visible.isEmpty || width <= 0 || height <= 0) null else {
+                val top = visible.top.toFloat()
+                val bottom = (height - visible.bottom).coerceAtLeast(0).toFloat()
+                val insTop = top + 0.4f * (height - top - bottom)
+                val cx = visible.left + (width - visible.left - (width - visible.right).coerceAtLeast(0)) / 2f
+                val cy = insTop + (height - insTop - bottom) / 2f
+                floatArrayOf(2f * cx / width - 1f, 1f - 2f * cy / height)
+            }
+        }
         val layout = FrameLayout(screen.context).apply {
             addView(view, FrameLayout.LayoutParams(-1, -1))
             addView(speedCard, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END))
@@ -197,7 +208,9 @@ class CarMap(
             lastDestination = NavEngine.destination
             if (lastDestination != null) showAfterTrip = false
         }
-        if (driving && !wasDriving) {
+        val modeChanged = NavEngine.mode != lastMode
+        lastMode = NavEngine.mode
+        if (driving && (!wasDriving || modeChanged)) {
             wasDriving = true
             dismissed = false
             showAfterTrip = false
