@@ -27,6 +27,7 @@ class GarageGl {
     @Volatile var yaw = 24f
     @Volatile var pitch = 10f
     @Volatile var zoom = 1f
+    @Volatile var plateBmp: android.graphics.Bitmap? = null
     @Volatile var weather = 0   // 0 clear, 1 rain, 2 snow
     @Volatile var shiftX = 0f
     @Volatile var shiftY = 0f
@@ -102,6 +103,7 @@ class GarageGl {
         display = d; context = ctx; eglSurface = es; surface = s
         program = buildProgram()
         pProgram = buildParticleProgram()
+        plProgram = buildPlateProgram()
         ready = true
         status = "GL ready"
     }
@@ -241,6 +243,7 @@ class GarageGl {
             // The reflection is drawn first (the car upside down under the ground, fading with height), then the car.
             for (round in 0..1) {
                 val reflected = round == 0
+                GLES30.glUseProgram(program)
                 val model = FloatArray(16); val tmp = FloatArray(16); val tmp2 = FloatArray(16)
                 // model = Rx(pitch) * Ry(yaw) * S * T(-centre) * [mirror] * base
                 Matrix.setIdentityM(tmp, 0); Matrix.translateM(tmp, 0, -3.515f, -0.84f, 0f)
@@ -275,6 +278,7 @@ class GarageGl {
                     GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, p.idx)
                     GLES30.glDrawElements(GLES30.GL_TRIANGLES, p.count, GLES30.GL_UNSIGNED_INT, 0)
                 }
+                drawPlates(mvp, reflected)
                 if (reflected) { GLES30.glDisable(GLES30.GL_BLEND); GLES30.glClear(GLES30.GL_DEPTH_BUFFER_BIT) }
             }
             if (weather != 0) {
@@ -294,6 +298,62 @@ class GarageGl {
         frames++
     }
 
+
+    // ---- number plates: a textured quad on the front and back, in the model's own coordinates ----
+    private var plProgram = 0
+    private var plTex = 0
+    private val plQuad = java.nio.ByteBuffer.allocateDirect(12 * 5 * 4).order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer().also { b ->
+        fun v(x: Float, y: Float, z: Float, u: Float, t: Float) { b.put(x).put(y).put(z).put(u).put(t) }
+        val yc = -0.0185f; val hw = 0.22f
+        // back plate (x ~ 5.77, facing +x; a viewer behind the car has +y on their right)
+        val a = floatArrayOf(5.772f, yc - hw, 1.175f); val b2 = floatArrayOf(5.772f, yc + hw, 1.175f)
+        val c = floatArrayOf(5.772f, yc + hw, 0.955f); val d = floatArrayOf(5.772f, yc - hw, 0.955f)
+        v(a[0], a[1], a[2], 0f, 0f); v(b2[0], b2[1], b2[2], 1f, 0f); v(c[0], c[1], c[2], 1f, 1f)
+        v(a[0], a[1], a[2], 0f, 0f); v(c[0], c[1], c[2], 1f, 1f); v(d[0], d[1], d[2], 0f, 1f)
+        // front plate (x ~ 1.2, facing -x; a viewer in front has -y on their right)
+        val fx = 1.203f
+        v(fx, yc + hw, 0.634f, 0f, 0f); v(fx, yc - hw, 0.634f, 1f, 0f); v(fx, yc - hw, 0.414f, 1f, 1f)
+        v(fx, yc + hw, 0.634f, 0f, 0f); v(fx, yc - hw, 0.414f, 1f, 1f); v(fx, yc + hw, 0.414f, 0f, 1f)
+        b.position(0)
+    }
+
+    private fun buildPlateProgram(): Int {
+        fun sh(type: Int, src: String): Int {
+            val s = GLES30.glCreateShader(type); GLES30.glShaderSource(s, src); GLES30.glCompileShader(s); return s
+        }
+        val p = GLES30.glCreateProgram()
+        GLES30.glAttachShader(p, sh(GLES30.GL_VERTEX_SHADER, "#version 300 es\nuniform mat4 uMvp; layout(location=0) in vec3 aP; layout(location=1) in vec2 aT; out vec2 vT; out float vH; void main(){ gl_Position = uMvp * vec4(aP, 1.0); vT = aT; vH = aP.z; }"))
+        GLES30.glAttachShader(p, sh(GLES30.GL_FRAGMENT_SHADER, "#version 300 es\nprecision mediump float; in vec2 vT; in float vH; uniform sampler2D uTex; uniform float uRefl; out vec4 o; void main(){ vec4 c = texture(uTex, vT); float a = 1.0; if (uRefl > 0.5) a = (0.42 + 0.25 * 0.0) * clamp(1.0 - vH / 0.95, 0.0, 1.0); o = vec4(c.rgb * 0.92, a); }"))
+        GLES30.glLinkProgram(p)
+        return p
+    }
+
+    private fun drawPlates(mvp: FloatArray, reflected: Boolean) {
+        val bmp = plateBmp ?: return
+        if (plProgram == 0) return
+        if (plTex == 0) {
+            val t = IntArray(1); GLES30.glGenTextures(1, t, 0); plTex = t[0]
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, plTex)
+            android.opengl.GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bmp, 0)
+            GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR_MIPMAP_LINEAR)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+        }
+        GLES30.glUseProgram(plProgram)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0); GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, plTex)
+        GLES30.glUniform1i(GLES30.glGetUniformLocation(plProgram, "uTex"), 0)
+        GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(plProgram, "uMvp"), 1, false, mvp, 0)
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(plProgram, "uRefl"), if (reflected) 1f else 0f)
+        if (reflected) { GLES30.glEnable(GLES30.GL_BLEND); GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA) } else GLES30.glDisable(GLES30.GL_BLEND)
+        GLES30.glDepthMask(true)
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
+        plQuad.position(0)
+        GLES30.glEnableVertexAttribArray(0); GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, 20, plQuad)
+        plQuad.position(3)
+        GLES30.glEnableVertexAttribArray(1); GLES30.glVertexAttribPointer(1, 2, GLES30.GL_FLOAT, false, 20, plQuad)
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 12)
+        plQuad.position(0)
+    }
 
     // ---- weather: real 3D rain / snow in the car's space, landing on the car and ground ----
     private var pProgram = 0
