@@ -828,6 +828,10 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
         val engine = NavEngine
         if (engine.mode != lastMode) {
             lastMode = engine.mode
+            if (engine.driving) {
+                // Trip starting: show the car, then swing out to the map.
+                runCatching { openGarage(); garage?.launch { garageLayer?.visibility = View.GONE } }
+            }
             if (engine.driving) setCollapsed(true) else updatePadding()
             if (engine.driving) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
