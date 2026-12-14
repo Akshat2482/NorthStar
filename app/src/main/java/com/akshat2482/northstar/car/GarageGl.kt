@@ -277,75 +277,79 @@ class GarageGl {
                 }
                 if (reflected) { GLES30.glDisable(GLES30.GL_BLEND); GLES30.glClear(GLES30.GL_DEPTH_BUFFER_BIT) }
             }
+            if (weather != 0) {
+                val m1 = FloatArray(16); val m2 = FloatArray(16); val m3 = FloatArray(16); val t1 = FloatArray(16)
+                Matrix.setIdentityM(t1, 0); Matrix.translateM(t1, 0, -3.515f, -0.84f, 0f)
+                Matrix.setIdentityM(m1, 0); Matrix.scaleM(m1, 0, s, s, s)
+                Matrix.multiplyMM(m2, 0, m1, 0, t1, 0)
+                Matrix.setRotateM(m1, 0, yaw, 0f, 1f, 0f); Matrix.multiplyMM(m3, 0, m1, 0, m2, 0)
+                Matrix.setRotateM(m1, 0, pitch, 1f, 0f, 0f); Matrix.multiplyMM(m2, 0, m1, 0, m3, 0)
+                Matrix.multiplyMM(m3, 0, view, 0, m2, 0)
+                Matrix.multiplyMM(m1, 0, proj, 0, m3, 0)
+                drawWeather(m1)
+            }
         }
-        drawWeather()
         GLES30.glDepthMask(true); GLES30.glDisable(GLES30.GL_BLEND)
         EGL14.eglSwapBuffers(d, es)
         frames++
     }
 
 
-    // ---- weather particles (rain streaks / snowflakes), drawn over everything in screen space ----
+    // ---- weather: real 3D rain / snow in the car's space, landing on the car and ground ----
     private var pProgram = 0
-    private val px = FloatArray(260) { Math.random().toFloat() * 2f - 1f }
-    private val py = FloatArray(260) { Math.random().toFloat() * 2f - 1f }
-    private val pv = FloatArray(260) { 0.6f + Math.random().toFloat() }
+    private var fx: GarageWeather? = null
     private var lastNs = 0L
-    private val lineBuf = java.nio.ByteBuffer.allocateDirect(260 * 4 * 4).order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer()
-    private val pointBuf = java.nio.ByteBuffer.allocateDirect(260 * 2 * 4).order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer()
+    @Volatile var heightMap: ByteArray? = null
 
     private fun buildParticleProgram(): Int {
         fun sh(type: Int, src: String): Int {
             val s = GLES30.glCreateShader(type); GLES30.glShaderSource(s, src); GLES30.glCompileShader(s); return s
         }
         val p = GLES30.glCreateProgram()
-        GLES30.glAttachShader(p, sh(GLES30.GL_VERTEX_SHADER, "#version 300 es\nlayout(location=0) in vec2 aP; uniform float uSize; void main(){ gl_Position = vec4(aP, 0.0, 1.0); gl_PointSize = uSize; }"))
-        GLES30.glAttachShader(p, sh(GLES30.GL_FRAGMENT_SHADER, "#version 300 es\nprecision mediump float; uniform vec4 uCol; uniform float uRound; out vec4 o; void main(){ float a = uCol.a; if (uRound > 0.5) a *= smoothstep(0.5, 0.15, length(gl_PointCoord - 0.5)); o = vec4(uCol.rgb, a); }"))
+        GLES30.glAttachShader(p, sh(GLES30.GL_VERTEX_SHADER, "#version 300 es\nuniform mat4 uMvp; uniform float uSize; layout(location=0) in vec3 aP; layout(location=1) in float aA; out float vA; void main(){ gl_Position = uMvp * vec4(aP, 1.0); vA = aA; gl_PointSize = uSize / gl_Position.w; }"))
+        GLES30.glAttachShader(p, sh(GLES30.GL_FRAGMENT_SHADER, "#version 300 es\nprecision mediump float; in float vA; uniform vec3 uCol; uniform float uRound; out vec4 o; void main(){ float a = vA; if (uRound > 0.5) a *= smoothstep(0.5, 0.2, length(gl_PointCoord - 0.5)); o = vec4(uCol, a); }"))
         GLES30.glLinkProgram(p)
         return p
     }
 
-    private fun drawWeather() {
+    /** [mvp] maps the car's own space (y up, ground y=0) to the screen. */
+    private fun drawWeather(mvp: FloatArray) {
         val w = weather
         if (w == 0 || pProgram == 0) { lastNs = 0L; return }
+        val system = fx ?: GarageWeather(heightMap).also { fx = it }
         val now = System.nanoTime()
         val dt = if (lastNs == 0L) 0.016f else ((now - lastNs) / 1e9f).coerceAtMost(0.05f)
         lastNs = now
-        val t = now / 1e9f
-        val n = if (w == 1) 260 else 170
-        val aspect = width.toFloat() / height
-        lineBuf.clear(); pointBuf.clear()
-        for (i in 0 until n) {
-            if (w == 1) {
-                py[i] -= dt * (1.7f + pv[i] * 1.3f); px[i] -= dt * 0.12f
-                if (py[i] < -1.05f) { py[i] = 1.05f; px[i] = Math.random().toFloat() * 2.2f - 1.1f }
-                lineBuf.put(px[i]).put(py[i]).put(px[i] - 0.006f / aspect * 3f).put(py[i] + 0.05f + 0.03f * pv[i])
-            } else {
-                py[i] -= dt * (0.10f + pv[i] * 0.16f); px[i] += dt * 0.03f * kotlin.math.sin(t * 0.9f + i)
-                if (py[i] < -1.05f) { py[i] = 1.05f; px[i] = Math.random().toFloat() * 2f - 1f }
-                pointBuf.put(px[i]).put(py[i])
-            }
-        }
-        lineBuf.position(0); pointBuf.position(0)
-        GLES30.glDisable(GLES30.GL_DEPTH_TEST)
+        system.step(dt, w, now / 1e9f)
+        GLES30.glEnable(GLES30.GL_DEPTH_TEST); GLES30.glDepthMask(false)
         GLES30.glEnable(GLES30.GL_BLEND); GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
         GLES30.glUseProgram(pProgram)
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
-        GLES30.glEnableVertexAttribArray(0)
-        val uCol = GLES30.glGetUniformLocation(pProgram, "uCol"); val uSize = GLES30.glGetUniformLocation(pProgram, "uSize")
-        val uRound = GLES30.glGetUniformLocation(pProgram, "uRound")
-        if (w == 1) {
-            GLES30.glUniform4f(uCol, 0.72f, 0.82f, 0.95f, 0.38f); GLES30.glUniform1f(uRound, 0f)
-            GLES30.glVertexAttribPointer(0, 2, GLES30.GL_FLOAT, false, 0, lineBuf)
+        GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(pProgram, "uMvp"), 1, false, mvp, 0)
+        val uCol = GLES30.glGetUniformLocation(pProgram, "uCol"); val uRound = GLES30.glGetUniformLocation(pProgram, "uRound")
+        val uSize = GLES30.glGetUniformLocation(pProgram, "uSize")
+        GLES30.glEnableVertexAttribArray(0); GLES30.glEnableVertexAttribArray(1)
+        val rain = w == 1
+        if (system.lineCount > 0) {
+            GLES30.glUniform3f(uCol, 0.75f, 0.85f, 0.98f); GLES30.glUniform1f(uRound, 0f)
+            system.lines.position(0)
+            GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, 16, system.lines)
+            system.lines.position(3)
+            GLES30.glVertexAttribPointer(1, 1, GLES30.GL_FLOAT, false, 16, system.lines)
             GLES30.glLineWidth(2f)
-            GLES30.glDrawArrays(GLES30.GL_LINES, 0, n * 2)
-        } else {
-            GLES30.glUniform4f(uCol, 1f, 1f, 1f, 0.9f); GLES30.glUniform1f(uRound, 1f)
-            GLES30.glUniform1f(uSize, height / 110f)
-            GLES30.glVertexAttribPointer(0, 2, GLES30.GL_FLOAT, false, 0, pointBuf)
-            GLES30.glDrawArrays(GLES30.GL_POINTS, 0, n)
+            GLES30.glDrawArrays(GLES30.GL_LINES, 0, system.lineCount)
         }
-        GLES30.glDisableVertexAttribArray(0)
+        if (system.pointCount > 0) {
+            GLES30.glUniform3f(uCol, 1f, 1f, 1f); GLES30.glUniform1f(uRound, 1f)
+            GLES30.glUniform1f(uSize, (if (rain) 0.012f else 0.03f) * height * 6f)
+            system.points.position(0)
+            GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, 16, system.points)
+            system.points.position(3)
+            GLES30.glVertexAttribPointer(1, 1, GLES30.GL_FLOAT, false, 16, system.points)
+            GLES30.glDrawArrays(GLES30.GL_POINTS, 0, system.pointCount)
+        }
+        GLES30.glDisableVertexAttribArray(0); GLES30.glDisableVertexAttribArray(1)
+        GLES30.glDepthMask(true)
     }
 
     companion object {

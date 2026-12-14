@@ -83,7 +83,8 @@ class CarGarage(context: Context, @Suppress("UNUSED_PARAMETER") useSurface: Bool
         Thread {
             try {
                 val data = context.assets.open("crv.glb").use { it.readBytes() }
-                post { gl.setModel(data); say(null) }
+                val hm = runCatching { context.assets.open("crv_h.bin").use { it.readBytes() } }.getOrNull()
+                post { gl.heightMap = hm; gl.setModel(data); say(null) }
             } catch (error: Throwable) {
                 failed = true
                 post { say("Car model error: " + error.javaClass.simpleName) }
