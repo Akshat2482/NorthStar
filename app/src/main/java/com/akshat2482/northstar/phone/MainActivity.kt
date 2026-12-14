@@ -549,7 +549,7 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
             val layer = FrameLayout(this)
             garageLayer = layer
             layer.addView(g, FrameLayout.LayoutParams(-1, -1))
-            fun pill(text: String, right: Int, onClick: () -> Unit) = TextView(this).apply {
+            fun pill(text: String, right: Int, onClick: () -> Unit): TextView = TextView(this).apply {
                 this.text = text
                 setTextColor(android.graphics.Color.WHITE)
                 textSize = 13f
@@ -568,6 +568,12 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
             layer.addView(info, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(dp(14), 0, dp(14), dp(14)) })
             g.onDebug = { text -> info.text = text }
             pill("MAP", 14) { g.hide(); layer.visibility = View.GONE }
+            lateinit var wpill: TextView
+            wpill = pill("WEATHER", 176) {
+                val next = when (com.akshat2482.northstar.car.Weather.override) { null -> 1; 1 -> 2; 2 -> 0; else -> null }
+                com.akshat2482.northstar.car.Weather.override = next
+                wpill.text = "WEATHER: " + (next?.let { com.akshat2482.northstar.car.Weather.name(it) } ?: "AUTO")
+            }
             pill("SWEEP", 84) { g.launch { layer.visibility = View.GONE } }
             addContentView(layer, android.view.ViewGroup.LayoutParams(-1, -1))
             layer.isClickable = false

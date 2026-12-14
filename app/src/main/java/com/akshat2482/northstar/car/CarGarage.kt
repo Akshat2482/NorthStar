@@ -94,6 +94,7 @@ class CarGarage(context: Context, @Suppress("UNUSED_PARAMETER") useSurface: Bool
     /** Fades the garage in showing the side view. */
     fun show() {
         if (failed) return
+        Weather.refresh(com.akshat2482.northstar.NavEngine.origin)
         ensureModel()
         sweeping = false
         yaw = SIDE_YAW; pitch = SIDE_PITCH; zoom = 1f; shiftX = 0f; shiftY = 0f; userYaw = 0f; userPitch = 0f
@@ -125,6 +126,7 @@ class CarGarage(context: Context, @Suppress("UNUSED_PARAMETER") useSurface: Bool
 
     /** Trip start: bring the car up if needed, swing the camera round behind it, then call [done]. */
     fun launch(done: () -> Unit) {
+        Weather.refresh(com.akshat2482.northstar.NavEngine.origin)
         if (failed) { done(); return }
         ensureModel()
         if (fade < 0.5f) { yaw = SIDE_YAW; pitch = SIDE_PITCH; zoom = 1f; shiftX = 0f; shiftY = 0f; userYaw = 0f; userPitch = 0f }
@@ -178,6 +180,7 @@ class CarGarage(context: Context, @Suppress("UNUSED_PARAMETER") useSurface: Bool
             yaw = SIDE_YAW + userYaw + 7f * sin(nanos / 1e9f * 0.6f)
             pitch = SIDE_PITCH + userPitch
         }
+        gl.weather = Weather.shown
         gl.yaw = yaw; gl.pitch = pitch; gl.zoom = zoom; gl.shiftX = shiftX; gl.shiftY = shiftY
 
         if (onDebug != null && nanos / 1_000_000 - debugAt > 500) {

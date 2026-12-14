@@ -27,6 +27,7 @@ class GarageGl {
     @Volatile var yaw = 24f
     @Volatile var pitch = 10f
     @Volatile var zoom = 1f
+    @Volatile var weather = 0   // 0 clear, 1 rain, 2 snow
     @Volatile var shiftX = 0f
     @Volatile var shiftY = 0f
     @Volatile var active = false
@@ -100,6 +101,7 @@ class GarageGl {
         check(EGL14.eglMakeCurrent(d, es, es, ctx)) { "eglMakeCurrent" }
         display = d; context = ctx; eglSurface = es; surface = s
         program = buildProgram()
+        pProgram = buildParticleProgram()
         ready = true
         status = "GL ready"
     }
@@ -209,7 +211,11 @@ class GarageGl {
     private fun draw() {
         val d = display ?: return; val es = eglSurface ?: return
         GLES30.glViewport(0, 0, width, height)
-        GLES30.glClearColor(0.05f, 0.063f, 0.082f, 1f)
+        when (weather) {
+            1 -> GLES30.glClearColor(0.035f, 0.05f, 0.072f, 1f)
+            2 -> GLES30.glClearColor(0.075f, 0.088f, 0.108f, 1f)
+            else -> GLES30.glClearColor(0.05f, 0.063f, 0.082f, 1f)
+        }
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
         if (parts.isNotEmpty()) {
             GLES30.glEnable(GLES30.GL_DEPTH_TEST)
@@ -250,6 +256,7 @@ class GarageGl {
                 GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(program, "uMvp"), 1, false, mvp, 0)
                 GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(program, "uMv"), 1, false, mv, 0)
                 GLES30.glUniform1f(uRefl, if (reflected) 1f else 0f)
+                GLES30.glUniform1f(GLES30.glGetUniformLocation(program, "uWet"), if (weather == 1) 1f else 0f)
                 if (reflected) { GLES30.glEnable(GLES30.GL_BLEND); GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA) }
                 // Solid parts first, then the windows blended over them so you can see in.
                 for (pass in 0..1) for (p in parts) {
@@ -271,9 +278,74 @@ class GarageGl {
                 if (reflected) { GLES30.glDisable(GLES30.GL_BLEND); GLES30.glClear(GLES30.GL_DEPTH_BUFFER_BIT) }
             }
         }
+        drawWeather()
         GLES30.glDepthMask(true); GLES30.glDisable(GLES30.GL_BLEND)
         EGL14.eglSwapBuffers(d, es)
         frames++
+    }
+
+
+    // ---- weather particles (rain streaks / snowflakes), drawn over everything in screen space ----
+    private var pProgram = 0
+    private val px = FloatArray(260) { Math.random().toFloat() * 2f - 1f }
+    private val py = FloatArray(260) { Math.random().toFloat() * 2f - 1f }
+    private val pv = FloatArray(260) { 0.6f + Math.random().toFloat() }
+    private var lastNs = 0L
+    private val lineBuf = java.nio.ByteBuffer.allocateDirect(260 * 4 * 4).order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer()
+    private val pointBuf = java.nio.ByteBuffer.allocateDirect(260 * 2 * 4).order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer()
+
+    private fun buildParticleProgram(): Int {
+        fun sh(type: Int, src: String): Int {
+            val s = GLES30.glCreateShader(type); GLES30.glShaderSource(s, src); GLES30.glCompileShader(s); return s
+        }
+        val p = GLES30.glCreateProgram()
+        GLES30.glAttachShader(p, sh(GLES30.GL_VERTEX_SHADER, "#version 300 es\nlayout(location=0) in vec2 aP; uniform float uSize; void main(){ gl_Position = vec4(aP, 0.0, 1.0); gl_PointSize = uSize; }"))
+        GLES30.glAttachShader(p, sh(GLES30.GL_FRAGMENT_SHADER, "#version 300 es\nprecision mediump float; uniform vec4 uCol; uniform float uRound; out vec4 o; void main(){ float a = uCol.a; if (uRound > 0.5) a *= smoothstep(0.5, 0.15, length(gl_PointCoord - 0.5)); o = vec4(uCol.rgb, a); }"))
+        GLES30.glLinkProgram(p)
+        return p
+    }
+
+    private fun drawWeather() {
+        val w = weather
+        if (w == 0 || pProgram == 0) { lastNs = 0L; return }
+        val now = System.nanoTime()
+        val dt = if (lastNs == 0L) 0.016f else ((now - lastNs) / 1e9f).coerceAtMost(0.05f)
+        lastNs = now
+        val t = now / 1e9f
+        val n = if (w == 1) 260 else 170
+        val aspect = width.toFloat() / height
+        lineBuf.clear(); pointBuf.clear()
+        for (i in 0 until n) {
+            if (w == 1) {
+                py[i] -= dt * (1.7f + pv[i] * 1.3f); px[i] -= dt * 0.12f
+                if (py[i] < -1.05f) { py[i] = 1.05f; px[i] = Math.random().toFloat() * 2.2f - 1.1f }
+                lineBuf.put(px[i]).put(py[i]).put(px[i] - 0.006f / aspect * 3f).put(py[i] + 0.05f + 0.03f * pv[i])
+            } else {
+                py[i] -= dt * (0.10f + pv[i] * 0.16f); px[i] += dt * 0.03f * kotlin.math.sin(t * 0.9f + i)
+                if (py[i] < -1.05f) { py[i] = 1.05f; px[i] = Math.random().toFloat() * 2f - 1f }
+                pointBuf.put(px[i]).put(py[i])
+            }
+        }
+        lineBuf.position(0); pointBuf.position(0)
+        GLES30.glDisable(GLES30.GL_DEPTH_TEST)
+        GLES30.glEnable(GLES30.GL_BLEND); GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+        GLES30.glUseProgram(pProgram)
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
+        GLES30.glEnableVertexAttribArray(0)
+        val uCol = GLES30.glGetUniformLocation(pProgram, "uCol"); val uSize = GLES30.glGetUniformLocation(pProgram, "uSize")
+        val uRound = GLES30.glGetUniformLocation(pProgram, "uRound")
+        if (w == 1) {
+            GLES30.glUniform4f(uCol, 0.72f, 0.82f, 0.95f, 0.38f); GLES30.glUniform1f(uRound, 0f)
+            GLES30.glVertexAttribPointer(0, 2, GLES30.GL_FLOAT, false, 0, lineBuf)
+            GLES30.glLineWidth(2f)
+            GLES30.glDrawArrays(GLES30.GL_LINES, 0, n * 2)
+        } else {
+            GLES30.glUniform4f(uCol, 1f, 1f, 1f, 0.9f); GLES30.glUniform1f(uRound, 1f)
+            GLES30.glUniform1f(uSize, height / 110f)
+            GLES30.glVertexAttribPointer(0, 2, GLES30.GL_FLOAT, false, 0, pointBuf)
+            GLES30.glDrawArrays(GLES30.GL_POINTS, 0, n)
+        }
+        GLES30.glDisableVertexAttribArray(0)
     }
 
     companion object {
@@ -285,7 +357,7 @@ void main() { gl_Position = uMvp * vec4(aPos, 1.0); vN = mat3(uMv) * aNrm; vC = 
         private const val FRAGMENT = """#version 300 es
 precision mediump float;
 in vec3 vN; in vec4 vC; in float vH; out vec4 o;
-uniform vec3 uEmit; uniform float uSpec; uniform float uEnv; uniform float uGlass; uniform float uRefl;
+uniform vec3 uEmit; uniform float uSpec; uniform float uEnv; uniform float uGlass; uniform float uRefl; uniform float uWet;
 void main() {
     vec3 n = normalize(vN);
     vec3 l1 = normalize(vec3(-0.45, 0.75, 0.65));
@@ -303,7 +375,7 @@ void main() {
         c = vec3(0.015, 0.025, 0.04) + env * (0.2 + 0.7 * fres) + vec3(sp) * 1.6;
         a = 0.35 + 0.55 * fres;
     }
-    if (uRefl > 0.5) a = 0.42 * clamp(1.0 - vH / 0.95, 0.0, 1.0);   // the reflection fades out as it rises
+    if (uRefl > 0.5) a = (0.42 + 0.25 * uWet) * clamp(1.0 - vH / 0.95, 0.0, 1.0);   // the reflection fades out as it rises
     o = vec4(pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2)), a);
 }"""
     }
