@@ -180,8 +180,8 @@ class GarageGl {
                     buffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, direct(bb, io, ic * 4)),
                     ic,
                     when (kind) { 2 -> floatArrayOf(0.9f, 0.88f, 0.8f); 3 -> floatArrayOf(0.65f, 0.02f, 0.03f); else -> floatArrayOf(0f, 0f, 0f) },
-                    when (kind) { 0 -> 0.5f; 1 -> 0.1f; 5 -> 0.8f; else -> 0f },
-                    when (kind) { 0 -> 0.3f; 5 -> 0.5f; else -> 0f },
+                    when (kind) { 0 -> 0.5f; 1 -> 0.1f; 5 -> 0.4f; else -> 0f },
+                    when (kind) { 0 -> 0.3f; 5 -> 0.3f; else -> 0f },
                     kind == 4,
                 )
             }
