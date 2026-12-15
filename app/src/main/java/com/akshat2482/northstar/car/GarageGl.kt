@@ -304,16 +304,13 @@ class GarageGl {
     private var plTex = 0
     private val plQuad = java.nio.ByteBuffer.allocateDirect(12 * 5 * 4).order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer().also { b ->
         fun v(x: Float, y: Float, z: Float, u: Float, t: Float) { b.put(x).put(y).put(z).put(u).put(t) }
-        val yc = -0.0185f; val hw = 0.22f
-        // back plate (x ~ 5.77, facing +x; a viewer behind the car has +y on their right)
-        val a = floatArrayOf(5.772f, yc - hw, 1.175f); val b2 = floatArrayOf(5.772f, yc + hw, 1.175f)
-        val c = floatArrayOf(5.772f, yc + hw, 0.955f); val d = floatArrayOf(5.772f, yc - hw, 0.955f)
-        v(a[0], a[1], a[2], 0f, 0f); v(b2[0], b2[1], b2[2], 1f, 0f); v(c[0], c[1], c[2], 1f, 1f)
-        v(a[0], a[1], a[2], 0f, 0f); v(c[0], c[1], c[2], 1f, 1f); v(d[0], d[1], d[2], 0f, 1f)
-        // front plate (x ~ 1.2, facing -x; a viewer in front has -y on their right)
-        val fx = 1.203f
-        v(fx, yc + hw, 0.634f, 0f, 0f); v(fx, yc - hw, 0.634f, 1f, 0f); v(fx, yc - hw, 0.414f, 1f, 1f)
-        v(fx, yc + hw, 0.634f, 0f, 0f); v(fx, yc - hw, 0.414f, 1f, 1f); v(fx, yc + hw, 0.414f, 0f, 1f)
+        fun quad(tl: FloatArray, tr: FloatArray, br: FloatArray, bl: FloatArray) {
+            v(tl[0], tl[1], tl[2], 0f, 0f); v(tr[0], tr[1], tr[2], 1f, 0f); v(br[0], br[1], br[2], 1f, 1f)
+            v(tl[0], tl[1], tl[2], 0f, 0f); v(br[0], br[1], br[2], 1f, 1f); v(bl[0], bl[1], bl[2], 0f, 1f)
+        }
+        // Face of each plate, set into its black case (matches the case built into crv.glb)
+        quad(floatArrayOf(5.7259f, -0.2385f, 1.174f), floatArrayOf(5.7259f, 0.2015f, 1.174f), floatArrayOf(5.7881f, 0.2015f, 0.963f), floatArrayOf(5.7881f, -0.2385f, 0.963f))
+        quad(floatArrayOf(1.2095f, 0.2015f, 0.634f), floatArrayOf(1.2095f, -0.2385f, 0.634f), floatArrayOf(1.2095f, -0.2385f, 0.414f), floatArrayOf(1.2095f, 0.2015f, 0.414f))
         b.position(0)
     }
 
