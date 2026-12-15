@@ -226,7 +226,7 @@ class GarageGl {
             val distance = 6f
             val visibleWidth = 2f * distance * tan(Math.toRadians(20.0)).toFloat() * aspect
             val s = visibleWidth * 0.5f / 4.61f * zoom
-            val proj = FloatArray(16); Matrix.perspectiveM(proj, 0, 40f, aspect, 0.5f, 40f)
+            val proj = FloatArray(16); Matrix.perspectiveM(proj, 0, 40f, aspect, 2.2f, 14f)
             if (shiftX != 0f || shiftY != 0f) {   // slide the car across the screen (towards where the arrow is)
                 val shifted = FloatArray(16); val slide = FloatArray(16)
                 Matrix.setIdentityM(slide, 0); Matrix.translateM(slide, 0, shiftX, shiftY, 0f)
@@ -348,7 +348,9 @@ class GarageGl {
         GLES30.glEnableVertexAttribArray(0); GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, 20, plQuad)
         plQuad.position(3)
         GLES30.glEnableVertexAttribArray(1); GLES30.glVertexAttribPointer(1, 2, GLES30.GL_FLOAT, false, 20, plQuad)
+        GLES30.glEnable(GLES30.GL_POLYGON_OFFSET_FILL); GLES30.glPolygonOffset(-2f, -4f)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 12)
+        GLES30.glDisable(GLES30.GL_POLYGON_OFFSET_FILL)
         plQuad.position(0)
     }
 
