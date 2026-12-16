@@ -543,10 +543,6 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
 
     /** Test view of the 3D car on the phone: MAP closes it, SWEEP plays the trip-start camera move. */
     private val garageTools = ArrayList<View>()
-    private var garageDismissed = false
-    private var garageAfterTrip = false
-    private var garageWasDriving = false
-    private var garageDestination: Any? = null
 
     private fun openGarage(tools: Boolean = true) {
         garageLayer?.visibility = View.VISIBLE
@@ -576,7 +572,7 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
             layer.addView(info, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(dp(14), 0, dp(14), dp(14)) })
             garageTools.add(info)
             g.onDebug = { text -> info.text = text }
-            pill("MAP", 14) { garageDismissed = true; g.hide(); layer.visibility = View.GONE }
+            pill("MAP", 14) { g.hide(); layer.visibility = View.GONE }
             lateinit var wpill: TextView
             wpill = pill("WEATHER", 176) {
                 val next = when (com.akshat2482.northstar.car.Weather.override) { null -> 1; 1 -> 2; 2 -> 0; else -> null }
@@ -841,26 +837,6 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
 
     // Behaviour
 
-    /** Same rule as the car screen: the 3D car shows while parked with no route, or after a trip ends. */
-    private fun updateParkedGarage() {
-        val engine = NavEngine
-        val driving = engine.driving
-        if (engine.destination !== garageDestination) {
-            garageDestination = engine.destination
-            if (garageDestination != null) garageAfterTrip = false
-        }
-        if (driving) { garageWasDriving = true; garageDismissed = false; garageAfterTrip = false; return }
-        if (garageWasDriving) { garageWasDriving = false; garageDismissed = false; garageAfterTrip = true }
-        val mph = engine.currentSpeed * 2.23694
-        val parked = mph < 1.0 && (engine.destination == null || garageAfterTrip)
-        val shown = garageLayer?.visibility == View.VISIBLE
-        if (parked && !garageDismissed && !shown) {
-            runCatching { openGarage(false) }
-        } else if (shown && garage?.wanted == true && (mph > 4.0 || (engine.destination != null && !garageAfterTrip))) {
-            garage?.hide(); garageLayer?.visibility = View.GONE
-        }
-    }
-
     override fun onDriveChanged() {
         val engine = NavEngine
         if (engine.mode != lastMode) {
@@ -873,7 +849,6 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
             if (engine.driving) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
-        updateParkedGarage()
         originLabel.text = if (engine.location != null) "Current location" else "Map center"
         renderBody()
 
