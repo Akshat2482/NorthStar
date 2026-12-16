@@ -545,6 +545,8 @@ class MainActivity : ComponentActivity(), NavEngine.Listener {
     private fun openGarage() {
         garageLayer?.visibility = View.VISIBLE
         val view = garage ?: com.akshat2482.northstar.car.CarGarage(this, useSurface = true).also { g ->
+            // In driving view the arrow sits 70% of the way down the screen, centred sideways.
+            g.arrowTarget = { floatArrayOf(0f, -0.4f) }
             garage = g
             val layer = FrameLayout(this)
             garageLayer = layer

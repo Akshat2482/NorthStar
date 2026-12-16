@@ -159,6 +159,7 @@ class CarGarage(context: Context, @Suppress("UNUSED_PARAMETER") useSurface: Bool
             val t = ((nanos - sweepStart) / 1e9f - HOLD) / SWEEP
             if (t >= 1f) {
                 zoom = END_ZOOM
+                arrowTarget?.invoke()?.let { shiftX = it[0]; shiftY = it[1] }
                 sweeping = false
                 fadeTarget = 0f
                 onSweepDone?.invoke()
@@ -168,14 +169,14 @@ class CarGarage(context: Context, @Suppress("UNUSED_PARAMETER") useSurface: Bool
                 // 1) turn the car to point straight up the screen, 2) rise to look down on it from above,
                 // 3) pull back until it is the size of the arrow, with the map fading in underneath.
                 fun ease(x: Float): Float { val c = x.coerceIn(0f, 1f); return c * c * (3f - 2f * c) }
-                val turn = ease(t / 0.28f); val rise = ease((t - 0.26f) / 0.3f); val back = ease((t - 0.5f) / 0.5f)
+                val turn = ease(t / 0.28f); val rise = ease((t - 0.26f) / 0.3f); val back = ease((t - 0.45f) / 0.4f)
                 val yaw0 = SIDE_YAW + userYaw; val pitch0 = SIDE_PITCH + userPitch
                 yaw = yaw0 + (HEAD_YAW - yaw0) * turn
                 val tilted = pitch0 + (HEAD_PITCH - pitch0) * turn
                 pitch = tilted + (TOP_PITCH - tilted) * rise
                 zoom = 1f + (END_ZOOM - 1f) * back
                 val tgt = arrowTarget?.invoke(); shiftX = (tgt?.get(0) ?: ARROW_X) * back; shiftY = (tgt?.get(1) ?: ARROW_Y) * back
-                if (t > 0.82f) fadeTarget = 0f
+                if (t > 0.88f) fadeTarget = 0f
             }
         } else if (fadeTarget > 0f) {
             // A slow sway while parked; a finger drag adds to it.
