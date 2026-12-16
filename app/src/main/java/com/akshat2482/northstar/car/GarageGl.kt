@@ -309,7 +309,7 @@ class GarageGl {
             v(tl[0], tl[1], tl[2], 0f, 0f); v(br[0], br[1], br[2], 1f, 1f); v(bl[0], bl[1], bl[2], 0f, 1f)
         }
         // Face of each plate, set into its black case (matches the case built into crv.glb)
-        quad(floatArrayOf(5.7259f, -0.2385f, 1.174f), floatArrayOf(5.7259f, 0.2015f, 1.174f), floatArrayOf(5.7881f, 0.2015f, 0.963f), floatArrayOf(5.7881f, -0.2385f, 0.963f))
+        quad(floatArrayOf(5.7457f, -0.1901f, 1.1058f), floatArrayOf(5.7457f, 0.1531f, 1.1058f), floatArrayOf(5.7943f, 0.1531f, 0.9412f), floatArrayOf(5.7943f, -0.1901f, 0.9412f))
         quad(floatArrayOf(1.2095f, 0.2015f, 0.634f), floatArrayOf(1.2095f, -0.2385f, 0.634f), floatArrayOf(1.2095f, -0.2385f, 0.414f), floatArrayOf(1.2095f, 0.2015f, 0.414f))
         b.position(0)
     }
